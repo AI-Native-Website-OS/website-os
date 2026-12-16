@@ -1,43 +1,50 @@
 package com.sinounion.security;
 
+import com.sinounion.utils.JwtUtils;
+import com.sinounion.vo.LoginVO;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import javax.servlet.http.Cookie;
+import java.time.Duration;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class BrowserSessionTest {
     @Test
-    void previewCookieIsOptInSameOriginAndLoopbackOnly() {
-        BrowserSession sessions = new BrowserSession(null, null);
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setServerName("127.0.0.1");
-        request.addHeader("Origin", "http://127.0.0.1:3200");
-        request.addHeader("Sec-Fetch-Site", "same-origin");
-        request.addHeader("X-Sino-Session", "browser");
-        request.setCookies(new Cookie("__Secure-sino-refresh", "regular"), new Cookie("sino-preview-refresh", "preview"));
-        assertEquals("regular", sessions.read(request));
-        ReflectionTestUtils.setField(sessions, "previewCookie", true);
-        assertEquals("preview", sessions.read(request));
+    void rejectMissingOrNonRefreshTokenBeforeRedis() {
+        JwtUtils jwt = mock(JwtUtils.class);
+        BrowserSession sessions = new BrowserSession(jwt, null);
+        assertFalse(sessions.active(null));
+        assertFalse(sessions.active("access"));
+        when(jwt.getClaim("missing-id","type")).thenReturn("refresh");
+        assertFalse(sessions.active("missing-id"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void registeredRefreshCanBeRevokedWithoutCookie() {
+        JwtUtils jwt = mock(JwtUtils.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String,String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(jwt.getClaim("sample","type")).thenReturn("refresh");
+        when(jwt.getClaim("sample","jti")).thenReturn("id");
+        BrowserSession sessions = new BrowserSession(jwt, redis);
+        ReflectionTestUtils.setField(sessions,"lifetime",60000L);
+        LoginVO result = new LoginVO();
+        result.setRefreshToken("sample");
         MockHttpServletResponse response = new MockHttpServletResponse();
-        request.setCookies();
-        sessions.close(request, response);
-        String expiry = response.getHeader("Set-Cookie");
-        assertTrue(expiry.startsWith("sino-preview-refresh="));
-        for (String part : new String[]{"Secure", "HttpOnly", "SameSite=Strict", "Path=/api/auth", "Max-Age=0"}) {
-            assertTrue(expiry.contains(part));
-        }
-        request.setCookies(new Cookie("__Secure-sino-refresh", "regular"), new Cookie("sino-preview-refresh", "preview"));
-        request.setServerName("example.test");
-        assertEquals("regular", sessions.read(request));
-        request.setServerName("127.0.0.1");
-        request.removeHeader("Origin");
-        request.addHeader("Origin","https://127.0.0.1:3200");
-        assertEquals("regular", sessions.read(request));
-        request.removeHeader("Origin");
-        request.addHeader("Origin","http://127.0.0.1.evil.test");
-        assertEquals("regular", sessions.read(request));
+        sessions.issue(result,response);
+        assertNull(response.getHeader("Set-Cookie"));
+        assertEquals("no-store",response.getHeader("Cache-Control"));
+        verify(values).set("auth:session:id","active", Duration.ofMinutes(1));
+        when(redis.hasKey("auth:session:id")).thenReturn(true, false);
+        assertTrue(sessions.active("sample"));
+        sessions.close("sample");
+        verify(redis).delete("auth:session:id");
+        assertFalse(sessions.active("sample"));
     }
 }

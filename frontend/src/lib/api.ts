@@ -1,6 +1,6 @@
 import axios from 'axios';
 import config from '@/config';
-import { refreshAuthToken, clearAuthStorage, accessToken } from './tokenRefresh';
+import { refreshAuthToken, SessionUnavailable, accessToken } from './tokenRefresh';
 import { getLocale } from './localeStore';
 import { t } from '@/i18n/translate';
 
@@ -41,7 +41,7 @@ api.interceptors.response.use(
         original.headers.Authorization = `Bearer ${newToken}`;
         return api(original);
       } catch (e) {
-        clearAuthStorage();
+        if (e instanceof SessionUnavailable) return Promise.reject(e);
         if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
           window.location.href = '/login';
         }

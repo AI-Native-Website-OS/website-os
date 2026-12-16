@@ -5,7 +5,7 @@ import { showToast } from '@/lib/toast';
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { User, LoginResponse } from '@/types';
 import api from '@/lib/api';
-import { SessionUnavailable, registerTokenUpdater, clearLegacyStorage, setSession, logoutSession, refreshAuthToken, sessionHeaders } from '@/lib/tokenRefresh';
+import { SessionUnavailable, registerTokenUpdater, clearLegacyProfile, setSession, logoutSession, refreshAuthToken } from '@/lib/tokenRefresh';
 import { t } from '@/i18n/translate';
 
 interface AuthContextType {
@@ -52,24 +52,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    clearLegacyStorage();
+    clearLegacyProfile();
     registerTokenUpdater((session: LoginResponse | null) => {
       setRestoreFailed(false);
       setToken(session?.token ?? null);
       setUser(session?.user ?? null);
       setPermissions(session?.permissions ?? []);
     });
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== 'refreshToken' && event.key !== null) return;
+      setSession(null);
+      if (event.newValue) retrySession();
+    };
+    window.addEventListener('storage', onStorage);
     refreshAuthToken(true).catch(error => {
       if (active && error instanceof SessionUnavailable) setRestoreFailed(true);
     }).finally(() => { if (active) setLoading(false); });
     return () => {
+      window.removeEventListener('storage', onStorage);
       active = false;
       registerTokenUpdater(null);
     };
   }, [attempt]);
 
   const login = useCallback(async (username: string, password: string, identity?: string | null) => {
-    const res: any = await api.post('/auth/login', { username, password }, { headers: sessionHeaders });
+    const res: any = await api.post('/auth/login', { username, password });
     if (res.code !== 200) {
       throw new Error(res.message || t('libUi.auth.loginFailed'));
     }
@@ -93,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginByCode = useCallback(async (phone: string, code: string, identity?: string | null) => {
-    const res: any = await api.post('/auth/login-by-code', { phone, code }, { headers: sessionHeaders });
+    const res: any = await api.post('/auth/login-by-code', { phone, code });
     if (res.code !== 200) {
       throw new Error(res.message || t('libUi.auth.loginFailed'));
     }

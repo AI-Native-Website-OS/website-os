@@ -4,8 +4,16 @@ import config from '@/config';
 import type { LoginResponse } from '@/types';
 import { t } from '@/i18n/translate';
 
-export const sessionHeaders = { 'X-Sino-Session': 'browser' };
-const sessionClient = axios.create({ baseURL: config.api.baseUrl, timeout: 10000, headers: sessionHeaders });
+const sessionClient = axios.create({ baseURL: config.api.baseUrl, timeout: 10000 });
+let memoryRefresh: string | null = null;
+let memoryOnly = false;
+
+function savedRefresh(): string | null {
+  if (memoryOnly) return memoryRefresh;
+  try { return localStorage.getItem('refreshToken'); }
+  catch { return memoryRefresh; }
+}
+
 let access: string | null = null;
 let pending: Promise<string> | null = null;
 let generation = 0;
@@ -29,13 +37,21 @@ export function setSession(data: LoginResponse | null) {
   generation++;
   pending = null;
   access = data?.token ?? null;
+  memoryRefresh = data?.refreshToken ?? null;
+  memoryOnly = false;
+  if (data?.refreshToken) {
+    try {
+      localStorage.setItem('refreshToken', data.refreshToken);
+      localStorage.setItem('token', data.token);
+    } catch { memoryOnly = true; }
+  }
   update?.(data);
 }
 
-export function clearLegacyStorage() {
+export function clearLegacyProfile() {
   if (typeof window === 'undefined') return;
   try {
-    for (const key of ['token', 'refreshToken', 'user', 'permissions', 'userIdentityKey']) localStorage.removeItem(key);
+    for (const key of ['user', 'permissions', 'userIdentityKey']) localStorage.removeItem(key);
   } catch { /* Storage may be disabled. The session does not depend on it. */ }
   document.cookie = 'token=; path=/; max-age=0; SameSite=Lax';
 }
@@ -43,28 +59,33 @@ export function clearLegacyStorage() {
 export function clearAuthStorage() {
   rememberChoice(undefined);
   setSession(null);
-  clearLegacyStorage();
+  try {
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
+  } catch { /* Storage unavailable. */ }
+  clearLegacyProfile();
 }
 
 export async function logoutSession() {
-  const res = await sessionClient.post('/auth/logout');
+  const token = savedRefresh();
+  const res = await sessionClient.post('/auth/logout', { refreshToken: token });
   if (res.data?.code !== 200) throw new Error(t('libUi.token.refreshFailed'));
-  clearAuthStorage();
+  if (savedRefresh() === token) clearAuthStorage();
 }
 
 export class SessionUnavailable extends Error {}
 
-async function requestRefresh(epoch: number, retry: boolean): Promise<import('axios').AxiosResponse> {
+async function requestRefresh(epoch: number, retry: boolean, refreshToken: string | null): Promise<import('axios').AxiosResponse> {
   try {
-    const response = await sessionClient.post('/auth/refresh');
+    const response = await sessionClient.post('/auth/refresh', { refreshToken });
     if (!(response.data?.code >= 500)) return response;
   } catch (error) {
     if (!axios.isAxiosError(error) || (error.response && error.response.status < 500)) throw error;
   }
   if (retry) {
     await new Promise(resolve => setTimeout(resolve, 350));
-    if (generation !== epoch) throw new Error(t('libUi.token.refreshFailed'));
-    return requestRefresh(epoch, false);
+    if (generation !== epoch) throw new SessionUnavailable();
+    return requestRefresh(epoch, false, refreshToken);
   }
   throw new SessionUnavailable();
 }
@@ -72,8 +93,11 @@ async function requestRefresh(epoch: number, retry: boolean): Promise<import('ax
 export function refreshAuthToken(retry = false): Promise<string> {
   if (pending) return pending;
   const epoch = generation;
-  const request = requestRefresh(epoch, retry).then(({ data }) => {
-    if (epoch !== generation || data?.code !== 200 || !data?.data?.token) {
+  const token = savedRefresh();
+  const request = requestRefresh(epoch, retry, token).then(({ data }) => {
+    if (epoch !== generation || token !== savedRefresh()) throw new SessionUnavailable();
+    if (data?.code !== 200 || !data?.data?.token || !data?.data?.refreshToken) {
+      if (data?.code === 401 && (token || access)) clearAuthStorage();
       throw new Error(t('libUi.token.refreshFailed'));
     }
     setSession(data.data);
