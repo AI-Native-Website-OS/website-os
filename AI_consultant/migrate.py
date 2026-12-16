@@ -1,6 +1,6 @@
 """
 Migration script:
-1. Create all tables (DDL)
+1. Validate the schema installed by the Java backend
 2. Migrate data from JSON files to PostgreSQL
 """
 
@@ -11,21 +11,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from db import _engine, get_db
-from models import Base, auto_upgrade, AiSession, AiMessage, AiTokenUsage, AiLongTermMemory
-
-
-def create_tables():
-    """Run DDL — create all tables."""
-    eng = _engine()
-    Base.metadata.create_all(eng)
-    auto_upgrade(eng)
-    print("[OK] Tables created / already exist.")
-
-
-def drop_tables():
-    """Drop all tables (for clean re-migration)."""
-    Base.metadata.drop_all(_engine())
-    print("[OK] Tables dropped.")
+from models import validate_schema, AiSession, AiMessage, AiTokenUsage, AiLongTermMemory
 
 
 def migrate_sessions(session_dir: str = "sessions"):
@@ -147,13 +133,10 @@ def migrate_long_term_memory(memory_file: str = "memory/long_term_memory.json"):
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="AI Consultant DB migration")
-    ap.add_argument("--drop", action="store_true", help="Drop existing tables first")
     ap.add_argument("--no-seed", action="store_true", help="Skip data migration from JSON files")
     args = ap.parse_args()
 
-    if args.drop:
-        drop_tables()
-    create_tables()
+    validate_schema(_engine())
 
     if not args.no_seed:
         migrate_sessions()

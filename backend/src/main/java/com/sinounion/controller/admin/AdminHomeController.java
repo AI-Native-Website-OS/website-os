@@ -72,7 +72,7 @@ public class AdminHomeController {
         try {
             json = objectMapper.writeValueAsString(dto);
         } catch (Exception e) {
-            throw new BusinessException("页脚配置保存失败：" + e.getMessage());
+            throw new BusinessException("页脚配置保存失败");
         }
 
         translationEnqueueService.enqueueConfigValue("home_footer", dto);

@@ -6,28 +6,28 @@ from sqlalchemy.orm import declarative_base
 Base = declarative_base()
 
 
-def auto_upgrade(engine):
-    """Idempotently bring already-created tables up to date (add missing columns)."""
-    from sqlalchemy import inspect, text
+def validate_schema(engine):
+    """Require the Java-owned schema before accepting traffic or importing data."""
+    from sqlalchemy import text
 
-    insp = inspect(engine)
-    cols = {c["name"] for c in insp.get_columns("ai_message")} if insp.has_table("ai_message") else set()
-    if insp.has_table("ai_message"):
-        additions = []
-        if "reasoning" not in cols:
-            additions.append("ALTER TABLE ai_message ADD COLUMN IF NOT EXISTS reasoning JSON")
-        if "attachments" not in cols:
-            additions.append("ALTER TABLE ai_message ADD COLUMN IF NOT EXISTS attachments JSON")
-        if "images" not in cols:
-            additions.append("ALTER TABLE ai_message ADD COLUMN IF NOT EXISTS images JSON")
-        if "display_content" not in cols:
-            additions.append("ALTER TABLE ai_message ADD COLUMN IF NOT EXISTS display_content JSON")
-        if "error" not in cols:
-            additions.append("ALTER TABLE ai_message ADD COLUMN IF NOT EXISTS error JSON")
-        if additions:
-            with engine.begin() as conn:
-                for stmt in additions:
-                    conn.execute(text(stmt))
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public'"
+        ))
+        available = set(rows.tuples())
+        required = {(table.name, col.name) for table in Base.metadata.tables.values()
+                    for col in table.columns}
+        required.update({("knowledge_chunks", "embedding"),
+                         ("forbidden_topic_examples", "embedding"),
+                         ("website_schema_history", "version")})
+        missing = sorted(required - available)
+        if missing:
+            raise RuntimeError(f"Run backend schema migrations first. Missing columns: {missing}")
+        if not connection.scalar(text(
+            "SELECT 1 FROM website_schema_history WHERE version='2.1.0-01'"
+        )):
+            raise RuntimeError("Backend migration 2.1.0-01 is required")
 
 
 class AiSession(Base):
@@ -51,6 +51,9 @@ class AiMessage(Base):
     attachments = Column(JSON, nullable=True)
     images = Column(JSON, nullable=True)
     display_content = Column(JSON, nullable=True)
+    processing_status = Column(String(24))
+    question_id = Column(Integer)
+    decision = Column(JSON(none_as_null=True))
     error = Column(JSON, nullable=True)
     timestamp = Column(Float, default=time.time, index=True)
 
@@ -103,6 +106,9 @@ class SystemConfig(Base):
 
 class KnowledgeBase(Base):
     __tablename__ = "knowledge_bases"
+    site_code = Column(String(64), default="community")
+    group_name = Column(String(80), default="")
+    public_enabled = Column(Boolean, default=False)
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     name = Column(String(255), nullable=False)
     # 稳定标识（如 home / about / module:products / category:12），用于后台内容自动分库
@@ -239,3 +245,17 @@ class TranslationJob(Base):
         Index("idx_translation_jobs_status", "status", "created_at"),
     )
 
+
+def ordered_prompts(types):
+    """Consumers keep the last singleton. Site values take precedence over install samples."""
+    from sqlalchemy import case, select
+    sort_key = case((AiPromptConfig.type.in_(["suggestion", "banned_word"]),
+                     AiPromptConfig.sort_order), else_=0)
+    sample_rank = case(
+        ((AiPromptConfig.type == "welcome_message") &
+         (AiPromptConfig.content == "你好，我是你的AI顾问，很高兴为你服务。"), 0),
+        ((AiPromptConfig.type == "banned_threshold") & (AiPromptConfig.content == "0.82"), 0),
+        else_=1,
+    )
+    return select(AiPromptConfig).where(AiPromptConfig.type.in_(types)).order_by(
+        AiPromptConfig.type, sort_key, sample_rank, AiPromptConfig.updated_at, AiPromptConfig.id)

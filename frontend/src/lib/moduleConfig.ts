@@ -1,4 +1,4 @@
-import type { CoreModule } from '@/types';
+import type { CoreModule, ContentModuleCategory } from '@/types';
 
 export const BUILTIN_KEYS = ['products', 'solutions', 'cases', 'resources'];
 
@@ -62,8 +62,12 @@ export function nestedDetailUrl(moduleKey: string, categorySlug: string, slug: s
 
 export function moduleHref(module: CoreModule): string {
   if (isSystemPageModuleKey(module.moduleKey)) {
-    if (module.path) return module.path;
-    return module.moduleKey === 'about' ? '/about' : '/';
+    const path = module.path?.trim();
+    const about = module.moduleKey === 'about';
+    if (!path || (about && path === '/') || (!about && /^\/about\/?$/.test(path))) {
+      return about ? '/about' : '/';
+    }
+    return path;
   }
   return listUrl(module.moduleKey);
 }
@@ -107,4 +111,39 @@ export function getListConfig(moduleKey: string, moduleType?: number): ListModul
       ? { kind: 'category', endpoint: `/content/${moduleKey}/categories`, labelField: 'name', valueField: 'id', slugField: 'slug', param: 'categoryId' }
       : null,
   };
+}
+
+const aiSources = ['chatgpt.com', 'perplexity.ai', 'kimi.com', 'doubao.com', 'chat.deepseek.com', 'gemini.google.com', 'claude.ai'];
+const searchSources = ['baidu.com', 'bing.com', 'google.com', 'google.com.hk', 'sogou.com', 'so.com', 'duckduckgo.com'];
+
+function sceneKey(identity: string | null, referrer: string) {
+  if (identity) {
+    if (['government', 'soe', 'agency'].includes(identity)) return 'solutions';
+    if (['data', 'ai'].includes(identity)) return 'products';
+    return identity === 'partner' ? 'about' : null;
+  }
+  if (!referrer) return null;
+  try {
+    const url = new URL(referrer);
+    if (!['https:', 'http:'].includes(url.protocol)) return null;
+    const host = url.hostname;
+    const matches = (domain: string) => host === domain || host.endsWith('.' + domain);
+    if (aiSources.some(matches)) return 'resources';
+    if (searchSources.some(matches)) return 'solutions';
+  } catch { return null; }
+  return null;
+}
+
+export function recommendedEntry(identity: string | null, referrer: string,
+  modules: CoreModule[], categories: ContentModuleCategory[]) {
+  const key = sceneKey(identity, referrer);
+  const target = modules.find(item => item.status === 1 && item.moduleKey === key);
+  if (!target) return null;
+  if (key === 'resources') {
+    const paper = categories.find(item => item.status === 1 && item.moduleKey === key &&
+      (item.slug === 'shendu-ziliao' || item.name === '深度资料'));
+    if (!paper || !categoryFilterValue(paper)) return null;
+    return { href: categoryUrl(key, categoryFilterValue(paper)), label: paper.name };
+  }
+  return { href: moduleHref(target), label: target.moduleTitle || target.moduleName };
 }

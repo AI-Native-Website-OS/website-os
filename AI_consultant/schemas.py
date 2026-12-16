@@ -287,6 +287,8 @@ class KnowledgeBaseCreateRequest(BaseModel):
 
 
 class KnowledgeBaseUpdateRequest(BaseModel):
+    group_name: Optional[str] = Field(default=None, max_length=80)
+    public_enabled: Optional[bool] = None
     name: Optional[str] = None
     description: Optional[str] = None
     chunk_size: Optional[int] = None
@@ -303,6 +305,8 @@ class KnowledgeBaseUpdateRequest(BaseModel):
 
 
 class KnowledgeBaseOut(BaseModel):
+    group_name: str = ""
+    public_enabled: bool = False
     id: int
     name: str
     code: str = ""
@@ -355,6 +359,7 @@ class KnowledgeChunkOut(BaseModel):
 
 
 class KnowledgeSearchRequest(BaseModel):
+    group_name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     query: str
     kb_id: Optional[int] = None
     top_k: int = 5

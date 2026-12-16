@@ -189,7 +189,7 @@ public class AdminEnvConfigController {
             return Result.success("保存成功", null);
         } catch (IOException e) {
             log.error("Failed to save env configs", e);
-            return Result.error("保存环境变量失败: " + e.getMessage());
+            return Result.error("保存环境变量失败");
         }
     }
 

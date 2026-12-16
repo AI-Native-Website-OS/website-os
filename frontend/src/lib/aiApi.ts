@@ -1,6 +1,6 @@
 import axios from 'axios';
 import config from '@/config';
-import { refreshAuthToken, clearAuthStorage } from './tokenRefresh';
+import { refreshAuthToken, clearAuthStorage, accessToken } from './tokenRefresh';
 import { getLocale } from './localeStore';
 
 const aiApi = axios.create({
@@ -10,8 +10,8 @@ const aiApi = axios.create({
 
 aiApi.interceptors.request.use(
   (config) => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (token) {
+    const token = accessToken();
+    if (token && !config.url?.startsWith('/auth/login')) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     // 注入当前语言，AI 服务按 locale 返回译文（后台为预览，保存时后端还原中文原文）
@@ -30,7 +30,7 @@ aiApi.interceptors.response.use(
     const original = error.config;
     const status = error.response?.status;
     // access token 过期：用 refresh token 静默续期后重试原请求（仅重试一次）
-    if (status === 401 && original && !(original as any)._retry) {
+    if (status === 401 && original && !(original as any)._retry && !original.url?.startsWith('/auth/login')) {
       (original as any)._retry = true;
       try {
         const newToken = await refreshAuthToken();

@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useEffect, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
@@ -6,6 +7,7 @@ import { Faq, PageResult } from '@/types';
 import { Plus, Trash2, Search, Check, X, Pencil, Loader2 } from 'lucide-react';
 import { useI18n } from '@/i18n/I18nProvider';
 
+import Pagination from '@/components/Pagination';
 import { useConfirm } from '@/components/ConfirmDialog';
 
 export default function AdminFaqs() {
@@ -23,6 +25,7 @@ export default function AdminFaqs() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { loadData(); }, [page]);
 
+  const search = () => page === 1 ? loadData() : setPage(1);
   const loadData = async () => {
     setLoading(true);
     try {
@@ -82,9 +85,9 @@ export default function AdminFaqs() {
       <div className="flex gap-3 mb-4">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadData()} placeholder={t('admin.ui.faqs.searchPlaceholder')} className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm" />
+          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder={t('admin.ui.faqs.searchPlaceholder')} className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm" />
         </div>
-        <button onClick={loadData} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.search')}</button>
+        <button onClick={search} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.search')}</button>
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -105,8 +108,8 @@ export default function AdminFaqs() {
                 <td className="py-2 px-4 text-center text-xs text-gray-400">{t('admin.ui.faqs.statusNew')}</td>
                 <td className="py-2 px-4 text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <button onClick={handleNewRowSave} disabled={saving || !newRow.question.trim() || !newRow.answer.trim()} className="p-1 text-green-600 hover:text-green-800 disabled:text-gray-300">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}</button>
-                    <button onClick={() => setNewRow(null)} className="p-1 text-gray-500 hover:text-red-600"><X className="w-4 h-4" /></button>
+                    <button aria-label={buttonLabel('publicComp.save')} onClick={handleNewRowSave} disabled={saving || !newRow.question.trim() || !newRow.answer.trim()} className="p-1 text-green-600 hover:text-green-800 disabled:text-gray-300">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}</button>
+                    <button aria-label={buttonLabel('publicComp.cancel')} onClick={() => setNewRow(null)} className="p-1 text-gray-500 hover:text-red-600"><X className="w-4 h-4" /></button>
                   </div>
                 </td>
               </tr>
@@ -119,8 +122,8 @@ export default function AdminFaqs() {
                   <td className="py-2 px-4 text-center text-xs text-gray-400">{t('admin.ui.faqs.statusEditing')}</td>
                   <td className="py-2 px-4 text-center">
                     <div className="flex items-center justify-center gap-2">
-                      <button onClick={() => handleEditSave(item.id)} disabled={saving || !editForm.question.trim() || !editForm.answer.trim()} className="p-1 text-green-600 hover:text-green-800 disabled:text-gray-300">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}</button>
-                      <button onClick={() => setEditRowId(null)} className="p-1 text-gray-500 hover:text-red-600"><X className="w-4 h-4" /></button>
+                      <button aria-label={buttonLabel('publicComp.save')} onClick={() => handleEditSave(item.id)} disabled={saving || !editForm.question.trim() || !editForm.answer.trim()} className="p-1 text-green-600 hover:text-green-800 disabled:text-gray-300">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}</button>
+                      <button aria-label={buttonLabel('publicComp.cancel')} onClick={() => setEditRowId(null)} className="p-1 text-gray-500 hover:text-red-600"><X className="w-4 h-4" /></button>
                     </div>
                   </td>
                 </tr>
@@ -135,8 +138,8 @@ export default function AdminFaqs() {
                   </td>
                   <td className="py-3 px-4 text-center">
                     <div className="flex items-center justify-center gap-2">
-                      <button onClick={() => { setEditRowId(item.id); setEditForm({ question: item.question, answer: item.answer }); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
-                      <button onClick={() => handleDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
+                      <button aria-label={buttonLabel('publicComp.edit')} onClick={() => { setEditRowId(item.id); setEditForm({ question: item.question, answer: item.answer }); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
+                      <button aria-label={buttonLabel('publicComp.delete')} onClick={() => handleDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </td>
                 </tr>
@@ -147,13 +150,7 @@ export default function AdminFaqs() {
         </table>
       </div>
 
-      {data && data.pages > 1 && (
-        <div className="flex justify-center gap-2 mt-4">
-          {Array.from({ length: data.pages }, (_, i) => (
-            <button key={i} onClick={() => setPage(i + 1)} className={`px-3 py-1 rounded text-sm ${page === i + 1 ? 'bg-black text-white' : 'border border-gray-300 hover:bg-gray-50'}`}>{i + 1}</button>
-          ))}
-        </div>
-      )}
+      <Pagination page={page} total={data?.pages ?? 0} busy={loading} onPage={setPage} />
     </div>
   );
 }

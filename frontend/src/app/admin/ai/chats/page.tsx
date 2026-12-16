@@ -1,13 +1,55 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { aiService } from '@/lib/aiService';
-import { Bot, User, Clock, Brain, FileText, AlertCircle } from 'lucide-react';
+import { Bot, User, Brain, FileText, AlertCircle } from 'lucide-react';
 import { mapHistoryToMessages } from '@/lib/chatHistory';
-import type { RestoredMessage } from '@/lib/chatHistory';
+import type { RestoredMessage, Decision } from '@/lib/chatHistory';
 import type { SessionOut } from '@/types';
 import Markdown from '@/components/Markdown';
 import { useI18n } from '@/i18n/I18nProvider';
+
+const shanghai = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+function RecordTime({ value }: { value?: string | number }) {
+  const date = new Date(typeof value === 'number' ? value * 1000 : value || '');
+  if (!Number.isFinite(date.valueOf())) return <span>—</span>;
+  return <time dateTime={date.toISOString()}>{shanghai.format(date)}</time>;
+}
+
+function Trace({ value }: { value: Decision }) {
+  const { t } = useI18n();
+  return <span data-decision={value.rule} className="break-all">
+    {value.rule} · {t('admin.ui.chats.' + value.rule)} · {value.result} {value.sources.join(', ')}
+  </span>;
+}
+
+function Simulation() {
+  const { t } = useI18n();
+  const [result, setResult] = useState<Decision>();
+  const [phase, setPhase] = useState<'ready'|'busy'|'error'>('ready');
+  return <form className="flex flex-wrap gap-3 mb-4 items-center text-sm" onSubmit={async event => {
+    event.preventDefault();
+    const input = new FormData(event.currentTarget);
+    setPhase('busy');
+    setResult(undefined);
+    try {
+      setResult(await aiService.sessions.simulate(String(input.get('question'))));
+      setPhase('ready');
+    } catch { setPhase('error'); }
+  }}>
+    <input className="rounded border px-3 py-2 w-72 max-w-full" name="question" required maxLength={500}
+      disabled={phase==='busy'} onChange={() => setResult(undefined)}
+      placeholder={t('admin.ui.chats.trial')} aria-label={t('admin.ui.chats.trial')} />
+    <button className="bg-black text-white rounded px-4 py-2" disabled={phase==='busy'}>
+      {t('admin.ui.chats.simulate')}
+    </button>
+    <output>{result && <Trace value={result} />}{phase==='error' && t('admin.ui.chats.trialFailed')}</output>
+  </form>;
+}
 
 export default function AdminAiChats() {
   const { t } = useI18n();
@@ -15,33 +57,47 @@ export default function AdminAiChats() {
   const [loading, setLoading] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RestoredMessage[]>([]);
+  const sequence = useRef(0);
+  const [loadError, setLoadError] = useState(false);
   const [msgLoading, setMsgLoading] = useState(false);
 
   useEffect(() => { loadSessions(); }, []);
 
   const loadSessions = async () => {
+    setLoadError(false);
     setLoading(true);
     try {
-      const res: any = await aiService.sessions.list();
+      const res = await aiService.sessions.list();
       setSessions(Array.isArray(res) ? res : []);
-    } catch (err) { console.error(err); }
+    } catch { setLoadError(true); }
     finally { setLoading(false); }
   };
 
   const loadMessages = async (sessionId: string) => {
+    const current = ++sequence.current;
+    setLoadError(false);
+    setMessages([]);
     setMsgLoading(true);
     setSelectedSessionId(sessionId);
     try {
-      const res: any = await aiService.sessions.history(sessionId);
-      const msgs = res.messages || res || [];
+      const res = await aiService.sessions.review(sessionId);
+      if (current !== sequence.current) return;
+      const msgs = res.messages;
       setMessages(mapHistoryToMessages(Array.isArray(msgs) ? msgs : []));
-    } catch (err) { console.error(err); }
-    finally { setMsgLoading(false); }
+    } catch { if (current === sequence.current) setLoadError(true); }
+    finally { if (current === sequence.current) setMsgLoading(false); }
   };
+
+  const selected = sessions.find(item => item.session_id === selectedSessionId);
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">{t('admin.chatRecords')}</h1>
+      <h1 className="text-2xl font-bold text-gray-900 mb-6">{t('admin.chatRecords')} <small className="text-sm font-normal">Asia/Shanghai</small></h1>
+      <Simulation />
+      {loadError && <p role="alert" className="mb-3 text-red-700">
+        {t('admin.ui.chats.loadFailed')}
+        <button type="button" className="ml-2 underline" onClick={() => selectedSessionId ? loadMessages(selectedSessionId) : loadSessions()}>{t('publicComp.retry')}</button>
+      </p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Session List */}
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -50,7 +106,7 @@ export default function AdminAiChats() {
           </div>
           {loading ? (
             <div className="flex justify-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-black"></div></div>
-          ) : sessions.length === 0 ? (
+          ) : !loadError && sessions.length === 0 ? (
             <div className="text-center py-8 text-gray-400">{t('admin.ui.chats.noSessions')}</div>
           ) : (
             <div className="divide-y divide-gray-100 max-h-[500px] overflow-y-auto">
@@ -59,13 +115,11 @@ export default function AdminAiChats() {
                   className={`w-full text-left p-4 hover:bg-gray-50 transition-colors ${selectedSessionId === session.session_id ? 'bg-gray-50' : ''}`}>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-sm font-medium text-gray-900 truncate max-w-[180px]">{session.title || session.session_id}</span>
-                      <span className="text-xs text-gray-400">{session.created_at ? new Date(session.created_at).toLocaleDateString() : ''}</span>
+                      <span className="text-xs text-gray-400">{t('admin.ui.chats.active')} <RecordTime value={session.last_active} /></span>
                     </div>
                     <div className="flex items-center gap-3 text-xs text-gray-500">
                       {session.username && <span className="truncate max-w-[100px]">{session.username}</span>}
                       <span>{t('admin.ui.chats.messagesCount').replace('{n}', String(session.message_count))}</span>
-                      <Clock className="w-3 h-3" />
-                      <span>{session.last_active ? new Date(session.last_active).toLocaleTimeString() : ''}</span>
                     </div>
                 </button>
               ))}
@@ -77,11 +131,14 @@ export default function AdminAiChats() {
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
           <div className="p-4 border-b border-gray-200 bg-gray-50">
             <h3 className="font-semibold text-gray-900">{t('admin.ui.chats.msgDetailTitle')}</h3>
+            {selected && <p className="mt-1 text-xs text-gray-600" data-session-start>
+              {t('admin.ui.chats.started')} <RecordTime value={selected.created_at} />
+            </p>}
           </div>
           <div className="p-4 max-h-[500px] overflow-y-auto space-y-3">
             {!selectedSessionId && <p className="text-center text-gray-400 py-8">{t('admin.ui.chats.selectSessionHint')}</p>}
             {msgLoading && <div className="flex justify-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-black"></div></div>}
-            {selectedSessionId && !msgLoading && messages.length === 0 && <p className="text-center text-gray-400 py-8">{t('admin.ui.chats.noMessages')}</p>}
+            {selectedSessionId && !loadError && !msgLoading && messages.length === 0 && <p className="text-center text-gray-400 py-8">{t('admin.ui.chats.noMessages')}</p>}
             {messages.map((msg, index) => (
               <div key={index} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`flex items-start gap-2 max-w-[80%] ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
@@ -89,6 +146,17 @@ export default function AdminAiChats() {
                     {msg.role === 'user' ? <User className="w-3 h-3" /> : <Bot className="w-3 h-3" />}
                   </div>
                   <div className={`px-3 py-2 rounded-lg text-xs max-w-full ${msg.role === 'user' ? 'bg-black text-white' : 'bg-gray-100 text-black'}`}>
+                    <div className="mb-1 flex flex-wrap gap-2 opacity-80">
+                      <RecordTime value={msg.timestamp} />
+                      {msg.decision && <Trace value={msg.decision} />}
+                      {msg.role === 'user' && (
+                        <span data-processing-status={msg.processing_status || 'legacy'}>
+                          {msg.id && <span>#{msg.id} · </span>}
+                          {t('admin.ui.chats.' + (msg.processing_status || 'legacy'))}
+                        </span>
+                      )}
+                      {msg.role === 'assistant' && msg.question_id && <span>#{msg.question_id}</span>}
+                    </div>
                     {msg.files && msg.files.length > 0 && (
                       <div className="flex flex-wrap gap-2 mb-2">
                         {msg.files.map(f => (

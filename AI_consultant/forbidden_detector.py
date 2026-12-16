@@ -5,7 +5,7 @@ from typing import List, Optional, Dict, Any
 import numpy as np
 from sqlalchemy import select, text as sa_text
 
-from db import get_db, _engine as get_db_engine
+from db import get_db
 from models import ForbiddenTopicExample
 
 logger = logging.getLogger("ForbiddenDetector")
@@ -29,49 +29,7 @@ class ForbiddenDetector:
         self._topic_cache: List[Dict[str, Any]] = []
         self._topic_cache_time = 0
         self._topic_cache_ttl = 60
-        self._ensure_embedding_column()
-
-    # ── 数据库初始化 ──────────────────────────────────────────
-
-    def _current_embedding_dim(self) -> Optional[int]:
-        try:
-            engine = get_db_engine()
-            with engine.connect() as conn:
-                row = conn.execute(sa_text(
-                    "SELECT a.atttypmod FROM pg_attribute a "
-                    "JOIN pg_class t ON a.attrelid = t.oid "
-                    "WHERE t.relname = 'forbidden_topic_examples' AND a.attname = 'embedding'"
-                )).fetchone()
-                return int(row[0]) if row and row[0] and int(row[0]) > 0 else None
-        except Exception as e:
-            logger.warning("read forbidden embedding column dim: %s", e)
-            return None
-
-    def _ensure_embedding_column(self):
-        """确保 forbidden_topic_examples 表存在 embedding vector 列（维度与当前模型匹配）。
-
-        向量由示例内容派生，维度不一致时可直接重建列，随后由 refresh_all_embeddings 补算。
-        """
-        dim = self.embedder.dimension
-        try:
-            engine = get_db_engine()
-            with engine.connect() as conn:
-                conn.execute(sa_text("CREATE EXTENSION IF NOT EXISTS vector"))
-                current = self._current_embedding_dim()
-                if current is not None and current != dim:
-                    logger.warning(
-                        "forbidden embedding column dim mismatch: current=%s target=%s, rebuilding column (stored vectors will be recomputed)",
-                        current, dim,
-                    )
-                    conn.execute(sa_text(
-                        "ALTER TABLE forbidden_topic_examples DROP COLUMN IF EXISTS embedding"
-                    ))
-                conn.execute(sa_text(
-                    f"ALTER TABLE forbidden_topic_examples ADD COLUMN IF NOT EXISTS embedding vector({dim})"
-                ))
-                conn.commit()
-        except Exception as e:
-            logger.warning("forbidden embedding column init: %s", e)
+        self._revision = None
 
     # ── 加载禁答主题与示例 ────────────────────────────────────
 
@@ -102,7 +60,15 @@ class ForbiddenDetector:
 
     def _load_topics(self) -> List[Dict[str, Any]]:
         now = time.time()
-        if self._topic_cache and (now - self._topic_cache_time) < self._topic_cache_ttl:
+        with get_db() as db:
+            revision = db.execute(sa_text("""
+                SELECT count(*), max(updated_at), count(*) FILTER (WHERE enabled),
+                       (SELECT max(updated_at) FROM forbidden_topic_examples),
+                       (SELECT count(*) FROM forbidden_topic_examples)
+                FROM forbidden_topics
+            """)).one()
+        if (revision == self._revision and self._topic_cache
+                and (now - self._topic_cache_time) < self._topic_cache_ttl):
             return self._topic_cache
         topics: List[Dict[str, Any]] = []
         try:
@@ -129,29 +95,23 @@ class ForbiddenDetector:
                         "content": r[4] or "",
                         "embedding": self._parse_embedding(r[5]),
                     })
-        except Exception as e:
-            logger.warning("Load forbidden topics failed: %s", e)
-            return []
+        except Exception:
+            logger.warning("Could not load active topics")
+            raise
+        self._revision = revision
         self._topic_cache = topics
         self._topic_cache_time = now
         return self._topic_cache
 
     def _load_global_threshold(self) -> float:
-        from models import AiPromptConfig
-        try:
-            with get_db() as db:
-                row = db.execute(
-                    select(AiPromptConfig.content)
-                    .where(AiPromptConfig.type == "banned_threshold")
-                    .limit(1)
-                ).scalar()
-        except Exception:
-            row = None
-        if row:
-            try:
-                return float(row)
-            except (ValueError, TypeError):
-                pass
+        from models import ordered_prompts
+        with get_db() as db:
+            rows = db.execute(ordered_prompts(["banned_threshold"])).scalars().all()
+            for row in reversed(rows):
+                try:
+                    return float(row.content)
+                except (ValueError, TypeError):
+                    logger.warning("Ignoring invalid topic threshold")
         return 0.82
 
     @staticmethod
@@ -233,7 +193,7 @@ class ForbiddenDetector:
             literals = [t["name"]] + [e["content"] for e in t["examples"]]
             for lit in literals:
                 if lit and len(lit) > 1 and lit.lower() in text_lower:
-                    logger.info("Forbidden keyword hit: topic=%s literal=%s", t["name"], lit)
+                    logger.info("Forbidden topic keyword matched")
                     return self._blocked(t["name"], 1.0, self.DEFAULT_ANSWER)
         return None
 
@@ -276,6 +236,13 @@ class ForbiddenDetector:
         if not user_input or not user_input.strip():
             return self._not_blocked()
 
+        from models import AiPromptConfig
+        with get_db() as db:
+            words = db.execute(select(AiPromptConfig.content).where(
+                AiPromptConfig.type == "banned_word")).scalars().all()
+        if any(word.strip() and word.strip().casefold() in user_input.casefold() for word in words):
+            return self._blocked("banned_word", 1.0, self.DEFAULT_ANSWER)
+
         topics = self._load_topics()
         if not topics:
             return self._not_blocked()
@@ -315,7 +282,7 @@ class ForbiddenDetector:
             threshold = self._load_global_threshold()
 
         if best_sim >= threshold:
-            logger.info("Forbidden detection BLOCKED: topic=%s example=%s sim=%s", topic["name"], example["content"], round(best_sim, 4))
+            logger.info("Forbidden topic similarity matched")
             return self._blocked(topic["name"], round(best_sim, 4), self.DEFAULT_ANSWER)
 
         return self._not_blocked()

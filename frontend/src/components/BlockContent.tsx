@@ -1,27 +1,33 @@
 'use client';
 
+import { parseBlock, type BlockData, type BlockItem } from '@/lib/renderBlock';
+import { useI18n } from '@/i18n/I18nProvider';
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import * as LucideIcons from 'lucide-react';
-import { getImageUrl } from '@/lib/utils';
+import SiteImage from '@/components/SiteImage';
 import { HtmlBlockView } from '@/components/HtmlBlockView';
 
 function IconComp({ name, className = 'w-5 h-5' }: { name?: string; className?: string }) {
   if (!name) return null;
-  const C = (LucideIcons as any)[name];
+  const C = Object.prototype.hasOwnProperty.call(LucideIcons.icons, name)
+    ? LucideIcons.icons[name as keyof typeof LucideIcons.icons] : undefined;
   return C ? <C className={className} /> : null;
 }
 
 interface BlockContentProps {
   type: string;
-  data: any;
+  data: unknown;
 }
 
 /**
  * 按展示类型渲染区块内容体（不含外层 section/背景/标题）。
  * 抽取自 BlockRenderer，供首页区块与内容详情页复用。
  */
-export function BlockContent({ type, data }: BlockContentProps) {
+export function BlockContent({ type, data: raw }: BlockContentProps) {
+  const data = parseBlock(type, raw);
+  if (!data) return null;
   switch (type) {
     case 'list': return <ListContent data={data} />;
     case 'module': return <ModuleContent data={data} />;
@@ -35,7 +41,7 @@ export function BlockContent({ type, data }: BlockContentProps) {
 }
 
 // ─── 列表（表格展示） ─────────────────────────────────────
-function ListContent({ data }: any) {
+function ListContent({ data }: {data: BlockData}) {
   const cols = (data.columns && data.columns.length > 0) ? data.columns : ['key', 'value'];
   const rows = data.rows || [];
   if (rows.length === 0) return null;
@@ -53,13 +59,13 @@ function ListContent({ data }: any) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.map((row: any, i: number) => (
+            {rows.map((row, i: number) => (
               <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}>
                 {cols.map((col: string, ci: number) => {
-                  const val = row[col];
+                  const val = Object.prototype.hasOwnProperty.call(row,col) ? row[col] : null;
                   return (
                     <td key={ci} className="px-4 py-3 text-gray-700 whitespace-nowrap">
-                      {val && val !== '-' ? val : '-'}
+                      {val === '' ? '-' : (val ?? '-')}
                     </td>
                   );
                 })}
@@ -73,10 +79,10 @@ function ListContent({ data }: any) {
 }
 
 // ─── 模块（支持单模块/多模块） ─────────────────────────────
-function ModuleContent({ data }: any) {
+function ModuleContent({ data }: {data: BlockData}) {
   const items = data.items || [];
 
-  const renderModuleCard = (mod: any, i: number) => (
+  const renderModuleCard = (mod: BlockItem, i: number) => (
     <motion.div
       key={i}
       initial={{ opacity: 0, y: 20 }}
@@ -121,18 +127,18 @@ function ModuleContent({ data }: any) {
   return (
     <div className="max-w-6xl mx-auto">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {items.map((mod: any, i: number) => renderModuleCard(mod, i))}
+        {items.map((mod: BlockItem, i: number) => renderModuleCard(mod, i))}
       </div>
     </div>
   );
 }
 
 // ─── 图文 ───────────────────────────────────────────────────
-function ImageTextContent({ data }: any) {
+function ImageTextContent({ data }: {data: BlockData}) {
   const groups = data.groups || [];
   return (
     <div className="max-w-5xl mx-auto space-y-10">
-      {groups.map((g: any, i: number) => (
+      {groups.map((g, i: number) => (
         <motion.div
           key={i}
           initial={{ opacity: 0, y: 20 }}
@@ -143,7 +149,7 @@ function ImageTextContent({ data }: any) {
         >
           <div className="w-full md:w-1/2">
             {g.image && (
-              <img src={getImageUrl(g.image)} alt="" className="w-full h-auto rounded-xl shadow-sm object-cover" />
+              <SiteImage src={g.image} alt={g.alt || g.title || ''} className="w-full h-auto rounded-xl shadow-sm object-cover" />
             )}
           </div>
           <div className="w-full md:w-1/2">
@@ -156,10 +162,10 @@ function ImageTextContent({ data }: any) {
 }
 
 // ─── 时间线 ─────────────────────────────────────────────────
-function TimelineContent({ data }: any) {
+function TimelineContent({ data }: {data: BlockData}) {
   const timeline = data.timeline || [];
 
-  function renderNodeContent(node: any) {
+  function renderNodeContent(node: BlockItem) {
     return (
       <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
         {node.date && <span className="text-xs font-bold text-black bg-gray-100 px-3 py-1 rounded-full inline-block mb-2">{node.date}</span>}
@@ -174,7 +180,7 @@ function TimelineContent({ data }: any) {
       <div className="relative">
         <div className="absolute left-4 md:left-1/2 top-0 bottom-0 w-px bg-gradient-to-b from-black via-gray-300 to-transparent md:-translate-x-px" />
         <div className="space-y-10">
-          {timeline.map((node: any, i: number) => (
+          {timeline.map((node, i: number) => (
             <motion.div
               key={i}
               initial={{ opacity: 0, x: i % 2 === 0 ? -20 : 20 }}
@@ -203,7 +209,7 @@ function TimelineContent({ data }: any) {
 }
 
 // ─── 富文本 ─────────────────────────────────────────────────
-function RichTextContent({ data }: any) {
+function RichTextContent({ data }: {data: BlockData}) {
   return (
     <div className="max-w-4xl mx-auto">
       <motion.div
@@ -211,16 +217,15 @@ function RichTextContent({ data }: any) {
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
         className="prose prose-sm md:prose-base max-w-none text-gray-600"
-        dangerouslySetInnerHTML={{ __html: data.content || '' }}
+        dangerouslySetInnerHTML={{ __html: sanitizeHtml(data.content ?? '') }}
       />
     </div>
   );
 }
 
 // ─── HTML 源码（iframe 原样渲染，与后台编辑器预览结构一致） ─────
-// 前台用 iframe（srcDoc）原样渲染粘贴的 HTML 源码，不套站点样式、不过滤，
-// 脚本同源执行，效果与本地浏览器打开一致；高度按内容自动撑开。
-function HtmlContent({ data }: any) {
+// 独立 HTML 源码块由 HtmlBlockView 的非同源沙箱隔离。
+function HtmlContent({ data }: {data: BlockData}) {
   const html = data.html || '';
   return (
     <motion.div
@@ -234,41 +239,42 @@ function HtmlContent({ data }: any) {
 }
 
 // ─── 轮播图（叠放拖拽） ───────────────────────────────────
-function CarouselContent({ data }: any) {
+function CarouselContent({ data }: {data: BlockData}) {
   const items = data.items || [];
   const n = items.length;
   const [virtualIndex, setVirtualIndex] = useState(0);
-  const current = virtualIndex % n;
+  const { t } = useI18n();
+  const [paused, setPaused] = useState(false);
+  const current = n ? ((virtualIndex % n) + n) % n : 0;
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
+  }, []);
   const [dragOffset, setDragOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const timerRef = useRef<any>(null);
+  const [hovered, setHovered] = useState(false);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const autoPlay = data.autoPlay !== false;
   const interval = (data.interval || 3) * 1000;
   const startXRef = useRef(0);
   const trackDragRef = useRef(false);
   const trackRef = useRef<HTMLDivElement>(null);
 
+  const playing = autoPlay && n > 1 && !paused && !hovered && !keyboardFocus && !isDragging;
   useEffect(() => {
-    if (!autoPlay || n <= 1) return;
-    timerRef.current = setInterval(() => {
-      setVirtualIndex((prev) => prev + 1);
-    }, interval);
-    return () => clearInterval(timerRef.current);
-  }, [autoPlay, interval, n]);
+    if (!playing) return;
+    const timer = setInterval(() => setVirtualIndex(prev => prev + 1), interval);
+    return () => clearInterval(timer);
+  }, [playing, interval]);
 
   if (n === 0) return null;
 
-  const goTo = (v: number) => {
-    setVirtualIndex(v);
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-  };
+  const goTo = (v: number) => setVirtualIndex(v);
 
   const handleDragStart = (clientX: number) => {
     trackDragRef.current = true;
     startXRef.current = clientX;
     setIsDragging(true);
     setDragOffset(0);
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
   };
 
   const handleDragMove = (clientX: number) => {
@@ -334,7 +340,20 @@ function CarouselContent({ data }: any) {
   };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className="max-w-5xl mx-auto">
+    <motion.div role="region" aria-label={t('publicComp.carousel')}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={event => setKeyboardFocus(event.target.matches(':focus-visible'))}
+      onBlur={() => setKeyboardFocus(false)}
+      onKeyDown={event => {
+        if (n < 2) return;
+        setKeyboardFocus(true);
+        const targets: Record<string, number> = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: n - 1 };
+        if (!Object.prototype.hasOwnProperty.call(targets, event.key)) return;
+        event.preventDefault();
+        goTo(targets[event.key]);
+      }}
+      initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className="block-carousel relative isolate max-w-5xl mx-auto">
       <div className="relative overflow-hidden rounded-2xl aspect-[21/9] bg-transparent select-none"
         onMouseDown={(e) => handleDragStart(e.clientX)}
         onMouseMove={(e) => handleDragMove(e.clientX)}
@@ -343,11 +362,13 @@ function CarouselContent({ data }: any) {
         onTouchStart={(e) => handleDragStart(e.touches[0].clientX)}
         onTouchMove={(e) => handleDragMove(e.touches[0].clientX)}
         onTouchEnd={handleDragEnd}
+        onTouchCancel={handleDragEnd}
       >
         <div ref={trackRef} className="w-full h-full">
-          {items.map((item: any, i: number) => (
+          {items.map((item, i: number) => (
             <div
               key={i}
+              aria-hidden={i !== current}
               className="absolute inset-0 rounded-xl overflow-hidden"
               style={{
                 ...getSlideStyle(i),
@@ -355,12 +376,35 @@ function CarouselContent({ data }: any) {
               }}
             >
               {item.image && (
-                <img src={getImageUrl(item.image)} alt="" className="w-full h-full object-contain pointer-events-none" />
+                <SiteImage src={item.image} alt={item.alt || item.title || t('publicComp.slidePosition', { current: i + 1, total: n })} className="w-full h-full object-contain pointer-events-none"  />
               )}
             </div>
           ))}
         </div>
       </div>
+      {n > 1 && (
+        <>
+          {autoPlay && (
+            <button type="button" className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:bottom-3 focus-visible:left-1/2 focus-visible:z-20 focus-visible:-translate-x-1/2 focus-visible:rounded-full focus-visible:bg-slate-900 focus-visible:px-4 focus-visible:py-2 focus-visible:text-white"
+              onClick={() => setPaused(value => !value)}>
+              {t(paused ? 'publicComp.playSlides' : 'publicComp.pauseSlides')}
+            </button>
+          )}
+          <button type="button" aria-label={t('publicComp.previousSlide')}
+            className="slide-arrow left-3 sm:left-5" onMouseDown={event => event.preventDefault()}
+            onClick={() => goTo(current - 1)}>
+            <LucideIcons.ChevronLeft size={25} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label={t('publicComp.nextSlide')}
+            className="slide-arrow right-3 sm:right-5" onMouseDown={event => event.preventDefault()}
+            onClick={() => goTo(current + 1)}>
+            <LucideIcons.ChevronRight size={25} aria-hidden="true" />
+          </button>
+          <span className="sr-only" aria-live={playing ? 'off' : 'polite'}>
+            {t('publicComp.slidePosition', { current: current + 1, total: n })}
+          </span>
+        </>
+      )}
     </motion.div>
   );
 }

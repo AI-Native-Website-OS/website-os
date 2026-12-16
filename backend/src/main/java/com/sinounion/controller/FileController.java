@@ -16,7 +16,9 @@ import java.net.URLEncoder;
 @Tag(name = "文件访问", description = "上传文件访问接口")
 @RestController
 @RequestMapping("/files")
+@lombok.RequiredArgsConstructor
 public class FileController {
+    private final com.sinounion.service.PaperService papers;
 
     @Value("${upload.path}")
     private String uploadPath;
@@ -38,7 +40,7 @@ public class FileController {
             response.getWriter().write("禁止访问");
             return;
         }
-        if (!file.exists() || !file.isFile()) {
+        if (!file.exists() || !file.isFile() || papers.protectedFile(file)) {
             response.setStatus(404);
             response.getWriter().write("文件不存在");
             return;

@@ -1,7 +1,14 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
+import { useConfirm } from '@/components/ConfirmDialog';
 
-import { useEffect, useState, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import api from '@/lib/api';
+import aiApi from '@/lib/aiApi';
+import GeoVersions from './GeoVersions';
+import FactPanel from './FactPanel';
+import { useAuth } from '@/hooks/useAuth';
 import { adminApi } from '@/lib/adminApi';
 import { SeoConfig, SyncProgress } from '@/types';
 import { getSiteConfig } from '@/hooks/useSiteConfig';
@@ -34,77 +41,6 @@ function Field({ label, required, hint, children }: { label: string; required?: 
     </label>
   );
 }
-
-export interface GeoFileEditorHandle {
-  save: () => Promise<void>;
-}
-
-interface GeoFileEditorProps {
-  title: string;
-  description: string;
-  getFile: () => Promise<ApiResponse<{ content: string; path: string }>>;
-  saveFile: (content: string) => Promise<ApiResponse<void>>;
-}
-
-const GeoFileEditor = forwardRef<GeoFileEditorHandle, GeoFileEditorProps>(
-  function GeoFileEditor({ title, description, getFile, saveFile }, ref) {
-    const { t } = useI18n();
-    const [content, setContent] = useState('');
-    const [loading, setLoading] = useState(false);
-    const [msg, setMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-    const [dirty, setDirty] = useState(false);
-
-    const load = useCallback(async () => {
-      setLoading(true);
-      try {
-        const res = await getFile();
-        setContent(res?.data?.content ?? '');
-        setDirty(false);
-      } catch (e: any) {
-        setMsg({ text: e?.message || t('common.loadFail'), type: 'error' });
-      } finally {
-        setLoading(false);
-      }
-    }, [getFile, t]);
-
-    useEffect(() => { load(); }, [load]);
-
-    const handleSave = useCallback(async () => {
-      try {
-        await saveFile(content);
-        setMsg({ text: t('admin.ui.seo.geoSaveSuccess'), type: 'success' });
-        setDirty(false);
-      } catch (e: any) {
-        setMsg({ text: e?.message || t('common.saveFail'), type: 'error' });
-      }
-    }, [content, saveFile, t]);
-
-    useImperativeHandle(ref, () => ({ save: handleSave }), [handleSave]);
-
-    const inputCls = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-black/10 focus:border-gray-400';
-
-    return (
-      <div className="border border-gray-200 rounded-xl p-4 space-y-3">
-        <div>
-          <h4 className="text-sm font-semibold text-gray-900">{title}</h4>
-          <p className="text-xs text-gray-500 mt-0.5">{description}</p>
-        </div>
-
-        <textarea
-          value={content}
-          onChange={(e) => { setContent(e.target.value); setDirty(true); }}
-          spellCheck={false}
-          rows={10}
-          className={`${inputCls} font-mono text-xs leading-relaxed resize-y ${dirty ? 'border-amber-300 bg-amber-50/40' : ''}`}
-        />
-
-        {msg && (
-          <span className={`text-xs ${msg.type === 'success' ? 'text-green-600' : 'text-red-600'}`}>{msg.text}</span>
-        )}
-      </div>
-    );
-  }
-);
 
 function SyncProgressPanel({ progress, t }: { progress: SyncProgress; t: (key: string) => string }) {
   const running = progress.status !== 'completed' && progress.status !== 'error';
@@ -146,8 +82,12 @@ function SyncProgressPanel({ progress, t }: { progress: SyncProgress; t: (key: s
 }
 
 export default function AdminSeo() {
+  const { confirm, ConfirmDialog } = useConfirm();
   const { t } = useI18n();
-  const [tab, setTab] = useState<'config' | 'geo'>('config');
+  const { hasPermission } = useAuth();
+  const editFacts = hasPermission('facts:edit');
+  const reviewFacts = hasPermission('facts:review');
+  const [tab, setTab] = useState<'config' | 'geo' | 'facts'>('config');
   const [configs, setConfigs] = useState<SeoConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -160,8 +100,9 @@ export default function AdminSeo() {
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const [pageOptions, setPageOptions] = useState<PageOption[]>([]);
   const [faqs, setFaqs] = useState<{ question: string; answer: string }[]>([]);
-  const geoFileRefs = useRef<Record<string, GeoFileEditorHandle | null>>({});
-  const [geoSaving, setGeoSaving] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const editSeo = hasPermission('seo:edit');
+  const reviewSeo = hasPermission('seo:review');
   const [siteUrl, setSiteUrl] = useState('https://example.com');
 
   useEffect(() => {
@@ -196,18 +137,10 @@ export default function AdminSeo() {
 
   useEffect(() => { loadPageOptions(); }, [loadPageOptions]);
 
-  const handleSaveAllGeoFiles = async () => {
-    setGeoSaving(true);
-    try {
-      await Promise.all(Object.values(geoFileRefs.current).map((ref) => (ref ? ref.save() : Promise.resolve())));
-    } finally {
-      setGeoSaving(false);
-    }
-  };
-
   const openEdit = async (item: SeoConfig) => {
     setEditingId(item.id);
     setForm({
+      ...item,
       pageId: item.pageId ?? undefined as any,
       title: item.title || '',
       description: item.description || '',
@@ -215,11 +148,11 @@ export default function AdminSeo() {
       canonicalUrl: item.canonicalUrl || '',
     });
     setFaqs([]);
-    setShowForm(true);
     try {
       const res = await adminApi.seo.detail(item.id);
       const detail = res?.data;
       if (detail) {
+        setShowForm(true);
         setFaqs((detail.faqs || []).map((f) => ({ question: f.question || '', answer: f.answer || '' })));
       }
     } catch (err) { console.error(err); }
@@ -242,10 +175,29 @@ export default function AdminSeo() {
     if (!opt) return;
     setForm({
       ...form,
+      pageType: opt.type,
       pageId: opt.pageId ?? undefined as any,
       title: opt.title,
       canonicalUrl: opt.url,
     });
+  };
+
+  const [generating,setGenerating] = useState(false);
+  const generate = async (summaryOnly=false) => {
+    const id = form.pageId;
+    if (!id || generating) return;
+    setGenerating(true);
+    try {
+      const suggestion = await aiApi.post<never,{description:string; keywords:string[]; geo_summary:string}>('/seo/generate/'+id,{}, {timeout:60000});
+      if (summaryOnly) {
+        if (!suggestion.geo_summary?.trim()) throw new Error('Empty summary');
+        setForm(current => current.pageId !== id ? current : {...current,geoSummary:suggestion.geo_summary});
+        return;
+      }
+      setForm(current => current.pageId !== id ? current : {...current,
+        description:suggestion.description.slice(0,500), keywords:suggestion.keywords.join('，').slice(0,200)});
+    } catch { showToast(t('revisions.generateFail'),'error'); }
+    finally { setGenerating(false); }
   };
 
   const handleSave = async () => {
@@ -260,37 +212,15 @@ export default function AdminSeo() {
     }
     setSaving(true);
     try {
-      const payload: any = {
-        pageId: form.pageId || null,
-        title: form.title,
-        description: form.description || '',
-        keywords: form.keywords || '',
-        canonicalUrl: url,
-        // 以下字段已不在表单编辑，保存时固定为默认值：
-        // enabled=1 始终参与 GEO 生成；geoOptional=0 始终归入主分组；
-        // robots=index,follow；geoSummary/OG 为空 → 生成时回退使用 description / HTML 内容。
-        geoSummary: '',
-        ogTitle: '',
-        ogDescription: '',
-        ogImage: '',
-        robots: 'index,follow',
-        enabled: 1,
-        geoOptional: 0,
+      const config = {
+        ...form, canonicalUrl: url, pageId: form.pageId ?? null, enabled: form.enabled ?? 1,
+        geoOptional: form.geoOptional ?? 0, robots: form.robots || 'index,follow',
       };
-      const faqPayload = faqs
-        .filter((f) => f.question?.trim())
-        .map((f) => ({ question: f.question.trim(), answer: f.answer || '' }));
-      if (editingId != null) {
-        await adminApi.seo.update(editingId, payload);
-        await adminApi.seo.updateGeo(editingId, { faqs: faqPayload, geoSummary: payload.geoSummary, enabled: payload.enabled, geoOptional: payload.geoOptional, ogTitle: payload.ogTitle, ogDescription: payload.ogDescription, ogImage: payload.ogImage, robots: payload.robots });
-      } else {
-        const created: any = await adminApi.seo.create(payload);
-        const id = created?.data?.id;
-        if (id != null) {
-          await adminApi.seo.updateGeo(id, { faqs: faqPayload, geoSummary: payload.geoSummary, enabled: payload.enabled, geoOptional: payload.geoOptional, ogTitle: payload.ogTitle, ogDescription: payload.ogDescription, ogImage: payload.ogImage, robots: payload.robots });
-        }
-      }
-      showToast(editingId != null ? t('admin.ui.sections.updateSuccess') : t('admin.ui.sections.createSuccess'));
+      const res = await api.post<never, ApiResponse<number>>('/admin/seo/drafts', {config, faqs});
+      if (res.code !== 200) { showToast(res.message || t('revisions.saveError'),'error'); return; }
+      showToast(t('revisions.draftSaved'));
+      setTab('geo');
+      setRefreshKey(value => value+1);
       setShowForm(false);
       loadConfigs();
     } catch (err: any) {
@@ -301,7 +231,7 @@ export default function AdminSeo() {
   };
 
   const handleSyncAll = async () => {
-    if (!confirm(t('admin.ui.seo.syncConfirm'))) return;
+    if (!(await confirm(t('revisions.syncQuestion')))) return;
     setSyncing(true);
     setSyncProgress(null);
     try {
@@ -323,6 +253,7 @@ export default function AdminSeo() {
           if (p.status === 'completed' || p.status === 'error') {
             if (syncTimerRef.current) { clearInterval(syncTimerRef.current); syncTimerRef.current = null; }
             setSyncing(false);
+            if (p.status === 'completed') { setTab('geo'); setRefreshKey(value => value+1); }
             loadConfigs();
             loadPageOptions();
             showToast(
@@ -350,19 +281,11 @@ export default function AdminSeo() {
     };
   }, []);
 
-  const handleDelete = async (id: number) => {
-    if (!confirm(t('admin.ui.seo.deleteConfirm'))) return;
-    try {
-      await adminApi.seo.delete(id);
-      showToast(t('common.deleteSuccess'));
-      loadConfigs();
-    } catch (err) { console.error(err); showToast(t('admin.ui.sections.deleteFail'), 'error'); }
-  };
-
   const inputCls = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-black/10 focus:border-gray-400';
 
   return (
     <div>
+      {ConfirmDialog}
       {toast && (
         <div className={`fixed top-4 right-4 z-[60] flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium transition-all ${
           toast.type === 'success' ? 'bg-green-600 text-white' : 'bg-red-600 text-white'
@@ -394,16 +317,18 @@ export default function AdminSeo() {
         >
           <FileText className="w-4 h-4" />{t('admin.ui.seo.tabGeo')}
         </button>
+        {(editFacts || reviewFacts) && <button onClick={() => setTab('facts')} aria-pressed={tab === 'facts'}
+          className="px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-gray-600 aria-pressed:border-black aria-pressed:text-black">AI Facts</button>}
       </div>
-
+      {tab === 'facts' && <FactPanel edit={editFacts} review={reviewFacts} />}
       {tab === 'config' && (
         <>
           <div className="flex justify-end mb-4 gap-2">
-            <button onClick={handleSyncAll} disabled={syncing} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm hover:bg-gray-700 disabled:opacity-50">
+            <button onClick={handleSyncAll} disabled={syncing || !editSeo} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm hover:bg-gray-700 disabled:opacity-50">
               <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? t('common.syncing') : t('common.syncAll')}
+              {syncing ? t('common.syncing') : t('revisions.sync')}
             </button>
-            <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800">
+            <button disabled={!editSeo} onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800">
               <Plus className="w-4 h-4" />{t('admin.ui.seo.newConfig')}
             </button>
           </div>
@@ -438,7 +363,6 @@ export default function AdminSeo() {
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-center gap-1">
                           <button onClick={() => openEdit(item)} className="p-1.5 text-gray-500 hover:text-black hover:bg-gray-100 rounded-lg transition-colors" title={t('common.edit')}><Pencil className="w-4 h-4" /></button>
-                          <button onClick={() => handleDelete(item.id)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title={t('common.delete')}><Trash2 className="w-3.5 h-3.5" /></button>
                         </div>
                       </td>
                     </tr>
@@ -451,58 +375,20 @@ export default function AdminSeo() {
         </>
       )}
 
-      {tab === 'geo' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500">
-              {t('admin.ui.seo.geoDesc')}
-            </p>
-            <button onClick={handleSaveAllGeoFiles} disabled={geoSaving} className="flex items-center gap-2 px-4 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800 disabled:opacity-50">
-              {geoSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {geoSaving ? t('common.saving') : t('common.saveAll')}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <GeoFileEditor
-              ref={(el) => { geoFileRefs.current['llms'] = el; }}
-              title="llms.txt"
-              description={t('admin.ui.seo.geoDescLlms')}
-              getFile={adminApi.seoFiles.getLlmsTxt}
-              saveFile={adminApi.seoFiles.saveLlmsTxt}
-            />
-            <GeoFileEditor
-              ref={(el) => { geoFileRefs.current['llmsFull'] = el; }}
-              title="llms-full.txt"
-              description={t('admin.ui.seo.geoDescLlmsFull')}
-              getFile={adminApi.seoFiles.getLlmsFullTxt}
-              saveFile={adminApi.seoFiles.saveLlmsFullTxt}
-            />
-            <GeoFileEditor
-              ref={(el) => { geoFileRefs.current['robots'] = el; }}
-              title="robots.txt"
-              description={t('admin.ui.seo.geoDescRobots')}
-              getFile={adminApi.seoFiles.getRobotsTxt}
-              saveFile={adminApi.seoFiles.saveRobotsTxt}
-            />
-            <GeoFileEditor
-              ref={(el) => { geoFileRefs.current['sitemap'] = el; }}
-              title="sitemap.xml"
-              description={t('admin.ui.seo.geoDescSitemap')}
-              getFile={adminApi.seoFiles.getSitemapXml}
-              saveFile={adminApi.seoFiles.saveSitemapXml}
-            />
-          </div>
-        </div>
-      )}
-
+      {tab === 'geo' && <GeoVersions key={refreshKey} edit={editSeo} review={reviewSeo}
+        onPublish={loadConfigs} onEdit={(config, entries) => {
+          setEditingId(config.id ?? null);
+          setForm(config);
+          setFaqs(entries);
+          setShowForm(true);
+        }} />}
       <AnimatePresence>
         {showForm && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-xl" onClick={e => e.stopPropagation()}>
               <div className="sticky top-0 bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between z-10">
                 <h3 className="text-lg font-semibold text-black">{editingId != null ? t('admin.ui.seo.editTitle') : t('admin.ui.seo.newTitle')}</h3>
-                <button onClick={() => setShowForm(false)} className="p-1.5 hover:bg-gray-100 rounded-full transition-colors"><X className="w-5 h-5 text-gray-500" /></button>
+                <button aria-label={buttonLabel('publicComp.close')} onClick={() => setShowForm(false)} className="p-1.5 hover:bg-gray-100 rounded-full transition-colors"><X className="w-5 h-5 text-gray-500" /></button>
               </div>
               <div className="p-6 space-y-4">
                 <Field label={t('admin.ui.seo.fieldSelectPage')}>
@@ -529,6 +415,8 @@ export default function AdminSeo() {
                   <input value={form.canonicalUrl || ''} onChange={e => setForm({ ...form, canonicalUrl: e.target.value })} placeholder={`${siteUrl}/list/category?moduleKey=products`} className={inputCls} />
                 </Field>
 
+                {editSeo && form.pageId && <button type="button" onClick={()=>generate()} disabled={generating}
+                  className="text-sm underline text-blue-700">{generating?t('revisions.busy'):t('revisions.generate')}</button>}
                 <Field label={t('admin.ui.seo.fieldDesc')} hint={t('admin.ui.seo.descHint')}>
                   <textarea value={form.description || ''} onChange={e => setForm({ ...form, description: e.target.value })} rows={3} className={inputCls} />
                 </Field>
@@ -537,6 +425,20 @@ export default function AdminSeo() {
                   <textarea value={form.keywords || ''} onChange={e => setForm({ ...form, keywords: e.target.value })} rows={2} className={inputCls} />
                 </Field>
 
+                {editSeo && form.pageId && <button type="button" onClick={()=>generate(true)} disabled={generating}
+                  className="text-sm underline text-blue-700">{t('revisions.generateGeo')}</button>}
+                <Field label={t('revisions.geo')}>
+                  <textarea value={form.geoSummary || ''} onChange={e => setForm({...form,geoSummary:e.target.value})} className={inputCls} />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {([['ogTitle',t('revisions.ogTitle')],['ogDescription',t('revisions.ogDescription')],['ogImage',t('revisions.ogImage')],['ogType',t('revisions.ogType')],['robots','Robots']] as const)
+                    .map(([key,label]) => <Field key={key} label={label}><input className={inputCls} value={form[key] ?? (key==='robots'?'index,follow':'')}
+                      onChange={e => setForm({...form,[key]:e.target.value})} /></Field>)}
+                  <div className="flex items-center gap-3 text-sm">
+                    <label><input type="checkbox" checked={form.enabled !== 0} onChange={e => setForm({...form,enabled:Number(e.target.checked)})} /> {t('revisions.enabled')}</label>
+                    <label><input type="checkbox" checked={form.geoOptional === 1} onChange={e => setForm({...form,geoOptional:Number(e.target.checked)})} /> {t('revisions.optGroup')}</label>
+                  </div>
+                </div>
                 <Field label={t('admin.ui.seo.fieldFaq')}>
                   <div className="space-y-2">
                     {faqs.map((f, i) => (
@@ -558,9 +460,9 @@ export default function AdminSeo() {
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button onClick={() => setShowForm(false)} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.cancel')}</button>
-                  <button onClick={handleSave} disabled={saving} className="flex items-center gap-2 px-5 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800 disabled:opacity-50">
+                  <button onClick={handleSave} disabled={saving || generating || !editSeo} className="flex items-center gap-2 px-5 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800 disabled:opacity-50">
                     {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    {saving ? t('common.saving') : t('common.save')}
+                    {saving ? t('common.saving') : t('revisions.submit')}
                   </button>
                 </div>
               </div>

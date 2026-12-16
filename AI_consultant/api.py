@@ -1,9 +1,11 @@
+from fallback_log import warn_fallback
 import json
 import os
 import queue as q
 import re
 import threading
 import time as _time
+from datetime import datetime, timezone
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, List, Dict
@@ -15,12 +17,13 @@ from sqlalchemy import select, delete as sa_delete
 
 import uvicorn
 import httpx as _httpx
-from fastapi import FastAPI, APIRouter, HTTPException, Path, File, UploadFile, Form, Query
+from guest_quota import client_ip
+from fastapi import Request, Response, FastAPI, APIRouter, HTTPException, Path, File, UploadFile, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
 
 from main import Config, ChatGPT, AIClient, DB_RAG_KEY_MAP, save_rag_config_to_db, ChatError, ERROR_MESSAGES
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from schemas import (
     ChatRequest,
     ConfigOut,
@@ -70,12 +73,14 @@ from models import AiPromptConfig
 from knowledge import KnowledgeEngine, EmbeddingClient, RerankerClient, extract_text_from_file, read_local_temp_media, count_tokens, trim_to_tokens
 from forbidden_detector import get_detector, ForbiddenDetector
 from rate_limit import get_rate_limiter
-from auth import authenticate, requires_auth
+from auth import chat_account, authenticate, requires_auth, require_permission
+from models import ordered_prompts
+from starlette.concurrency import run_in_threadpool
 from translation.live import translate_one as _tr_live, translate_cached as _tr_live_many
 from translation.live import restore_one as _tr_restore, restore_cached as _tr_restore_many
 from translation.live import is_target as _is_target
 
-app = FastAPI(title="AI Consultant API", version="1.0.0")
+app = FastAPI(title="AI Consultant API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
 router = APIRouter(prefix="/ai")
 
 app.add_middleware(
@@ -90,15 +95,35 @@ app.add_middleware(
 @app.middleware("http")
 async def ai_auth_middleware(request, call_next):
     """对管理/破坏性 AI 接口强制鉴权（JWT 或内部令牌），公开聊天接口不受影响。"""
+    locales = request.query_params.getlist("locale")
+    if locales and (len(locales) != 1 or locales[0] not in ("zh", "en")):
+        return JSONResponse(status_code=400, content={"detail": "Unsupported locale"},
+                            headers={"Cache-Control": "private, no-store"})
     if requires_auth(request.method, request.url.path):
         try:
             request.state.identity = authenticate(
                 request.headers.get("authorization"),
                 request.headers.get("x-internal-token"),
             )
+            path = request.url.path.rstrip("/")
+            if path.startswith(("/ai/knowledge-bases", "/ai/knowledge/", "/ai/documents/", "/ai/rag-config")):
+                read = request.method == "GET" or path == "/ai/knowledge/search"
+                await run_in_threadpool(require_permission, request.state.identity,
+                                        "ai:knowledge:view" if read else "ai:knowledge:edit")
+            if path.startswith("/ai/editorial"):
+                await run_in_threadpool(require_permission, request.state.identity, "content:generate")
+            if path.startswith("/ai/seo/generate"):
+                await run_in_threadpool(require_permission, request.state.identity, "seo:edit")
+            if path == "/ai/sessions" or path.startswith("/ai/sessions/review"):
+                await run_in_threadpool(require_permission, request.state.identity, "ai:chat:view")
+            if (path.startswith("/ai/prompt-config") or path.startswith("/ai/forbidden/")):
+                await run_in_threadpool(require_permission, request.state.identity, "ai:config:edit")
         except HTTPException as e:
-            return JSONResponse(status_code=e.status_code, content={"detail": e.detail})
-    return await call_next(request)
+            return JSONResponse(status_code=e.status_code, content={"detail": e.detail},
+                                headers={"Cache-Control": "private, no-store"})
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 _lock = threading.Lock()
 
@@ -109,17 +134,17 @@ MEMORY_MD = "MEMORY.md"
 KB_ID_DESCRIPTION = "知识库 ID"
 KB_NOT_FOUND = "Knowledge base not found"
 
-def ensure_tables():
-    from db import _engine as _db_engine
-    from models import Base, auto_upgrade
-    eng = _db_engine()
-    Base.metadata.create_all(eng)
-    auto_upgrade(eng)
+@app.on_event("startup")
+def check_database_schema():
+    from db import _engine as db_engine
+    from models import validate_schema
+
+    validate_schema(db_engine())
+
 
 def get_engine() -> ChatGPT:
     global _engine
     if _engine is None:
-        ensure_tables()
         _engine = ChatGPT()
         _engine.build_system_prompt()
         # init forbidden detector with same embedder + reranker
@@ -208,7 +233,7 @@ def _done_payload(data) -> dict:
             payload["recommendations"] = rec
     return payload
 
-def _chat_run(eng, req, attachments, sid, sync_q, stop_evt, guest_id=None):
+def _chat_run(eng, req, attachments, sid, sync_q, stop_evt, guest_id=None, asked_at=None):
     try:
         result = eng.chat(
             user_input=req.user_input,
@@ -224,21 +249,24 @@ def _chat_run(eng, req, attachments, sid, sync_q, stop_evt, guest_id=None):
             use_thinking=req.use_thinking,
             language=req.language,
             stop_event=stop_evt,
+            public_site=True,
+            asked_at=asked_at,
         )
+        if guest_id and (not result.get("content") or result.get("finish_reason") == "stopped"):
+            get_rate_limiter().refund_guest(guest_id)
         sync_q.put(("done", result))
     except ChatError as e:
-        logger.warning("AI chat error (session=%s, code=%s): %s", sid, e.code, e.detail)
+        logger.warning("AI chat error code=%s", e.code)
         # 本轮未成功产生回复，回退游客计数（每「一问一答」只计一次）
         if guest_id:
             get_rate_limiter().refund_guest(guest_id)
-        sync_q.put(("error", {"code": e.code, "message": e.message, "detail": e.detail}))
+        sync_q.put(("error", {"code": e.code, "message": ERROR_MESSAGES.get(e.code, ERROR_MESSAGES["unknown"])}))
     except Exception as e:
-        logger.exception("AI chat error (session=%s): %s", sid, e)
+        logger.error("AI chat error type=%s", type(e).__name__)
         # 本轮未成功产生回复，回退游客计数（每「一问一答」只计一次）
         if guest_id:
             get_rate_limiter().refund_guest(guest_id)
-        sync_q.put(("error", {"code": "unknown", "message": ERROR_MESSAGES.get("unknown", ""),
-                              "detail": f"{type(e).__name__}: {e}"}))
+        sync_q.put(("error", {"code": "unknown", "message": ERROR_MESSAGES["unknown"]}))
 
 def _stream_events(sync_q, stop_evt):
     try:
@@ -277,6 +305,7 @@ def _prepare_session(eng, req) -> Optional[str]:
         return eng.current_session().session_id if eng.current_session() else None
 
 def _stream_chat_response(eng, req, guest_id=None):
+    asked_at = _time.time()
     upload_path = getattr(eng.config, "upload_path", "")
     attachments = _merge_attachments(req, upload_path)
     if req.images:
@@ -284,28 +313,74 @@ def _stream_chat_response(eng, req, guest_id=None):
     sid = _prepare_session(eng, req)
     sync_q: "q.Queue" = q.Queue()
     stop_evt = threading.Event()
-    threading.Thread(target=_chat_run, args=(eng, req, attachments, sid, sync_q, stop_evt, guest_id), daemon=True).start()
+    threading.Thread(target=_chat_run, args=(eng, req, attachments, sid, sync_q, stop_evt, guest_id, asked_at), daemon=True).start()
     return StreamingResponse(_stream_events(sync_q, stop_evt), media_type="text/event-stream")
 
+@router.get("/quota")
+def current_quota(request: Request):
+    account = chat_account(request)
+    limiter = get_rate_limiter()
+    try:
+        if account:
+            _, remaining, wait = limiter.account_window(account.id)
+            return {"scope":"account", "limit":limiter.get_limits()["user_limit"],
+                    "remaining":remaining, "resetSeconds":wait}
+        quota = limiter.guest_quota()
+        device = quota.device(request)
+        if not device:
+            raise HTTPException(428, "Initialize browser quota")
+        limit = limiter.get_limits()["guest_limit"]
+        key, seconds = quota.key(device, client_ip(request))
+        used = int(quota.cache.get(key) or 0)
+        return {"scope":"device", "limit":limit, "remaining":max(0,limit-used), "resetSeconds":seconds}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Quota temporarily unavailable") from None
+
+
 @router.post("/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
+    if req.language is not None and req.language not in ("zh", "en"):
+        raise HTTPException(400, "Unsupported locale")
     # ── 限流检查 ──────────────────────────────────────────────
     limiter = get_rate_limiter()
-    if req.username:
-        allowed, remaining = limiter.check_user(req.username)
+    account = chat_account(request)
+    req.username = account.username if account else None
+    req.role = account.role if account else None
+    if account:
+        try:
+            allowed, remaining = limiter.check_user(account.id)
+        except Exception:
+            raise HTTPException(503, "Quota temporarily unavailable") from None
         reason = "user_rate_limit"
         limit_val = limiter.get_limits()["user_limit"]
         message = f"请求过于频繁，请稍后再试（每分钟最多 {limit_val} 次）。"
     else:
-        vid = (req.visitor_id or req.session_id or "").strip() or "anonymous"
-        allowed, remaining = limiter.check_guest(vid)
+        try:
+            device = limiter.guest_quota().device(request)
+            if not device:
+                raise HTTPException(428, "Initialize browser quota")
+            ticket = limiter.reserve_guest(device, client_ip(request))
+        except HTTPException:
+            raise
+        except Exception:
+            logger.warning("Guest quota store or proxy configuration unavailable")
+            raise HTTPException(503, "Quota temporarily unavailable") from None
+        allowed = ticket is not None
         reason = "guest_limit"
         message = "您今日的免费咨询次数已用完，请登录后继续使用AI顾问。"
 
     if not allowed:
         return StreamingResponse(_limit_stream(reason, message), media_type="text/event-stream")
 
-    return _stream_chat_response(get_engine(), req, guest_id=None if req.username else vid)
+    reservation = None if req.username else ticket
+    try:
+        return _stream_chat_response(get_engine(), req, guest_id=reservation)
+    except Exception:
+        if reservation:
+            limiter.refund_guest(reservation)
+        raise
 
 
 # ── Sessions ──────────────────────────────────────────────────────
@@ -326,6 +401,48 @@ def create_session(req: SessionCreateRequest):
 @router.get("/sessions", response_model=list[SessionOut])
 def list_sessions():
     return get_engine().list_sessions()
+
+
+class SessionReference(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+
+
+class StatsQuery(BaseModel):
+    session_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class DecisionPreview(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/sessions/review/simulate")
+def simulate_decision(req: DecisionPreview):
+    from advisor import public_answer
+    from forbidden_detector import get_detector
+    engine = get_engine()
+    engine.build_system_prompt()
+    return public_answer(req.question,engine.client,engine.config.system_prompt,"zh",get_detector(),preview=True)["decision"]
+
+
+@router.post("/sessions/review")
+def review_session(req: SessionReference):
+    from question_log import review
+    return review(req.session_id)
+
+
+@router.post("/sessions/history", response_model=SessionHistoryOut)
+def read_history_body(req: SessionReference):
+    return get_history(req.session_id)
+
+
+@router.post("/sessions/remove", response_model=StatusOut)
+def remove_session_body(req: SessionReference):
+    return delete_session(req.session_id)
+
+
+@router.post("/stats", response_model=StatsOut)
+def read_stats_body(req: StatsQuery):
+    return stats(req.session_id)
 
 
 @router.get("/sessions/{session_id}/history", response_model=SessionHistoryOut, responses={404: {"description": "Session not found"}})
@@ -372,7 +489,12 @@ def list_models():
 # ── Config ────────────────────────────────────────────────────────
 
 @router.get("/config", response_model=ConfigOut)
-def get_config():
+def get_config(request: Request, response: Response):
+    if not request.headers.get("authorization"):
+        try:
+            get_rate_limiter().guest_quota().device(request, response)
+        except Exception:
+            logger.warning("Could not initialize guest quota")
     c = get_engine().config
     limits = get_rate_limiter().get_limits()
     return ConfigOut(
@@ -382,7 +504,7 @@ def get_config():
         llm_temperature=c.llm_temperature,
         llm_max_tokens=c.llm_max_tokens,
         llm_top_p=c.llm_top_p,
-        system_prompt=c.system_prompt,
+        system_prompt="",
         llm_frequency_penalty=c.llm_frequency_penalty,
         llm_presence_penalty=c.llm_presence_penalty,
         llm_stop=c.llm_stop,
@@ -451,13 +573,22 @@ def _parse_text_style(raw: Optional[str]) -> TextStyle:
         data = json.loads(raw)
         if isinstance(data, dict):
             return TextStyle(**data)
-    except (ValueError, TypeError):
-        pass
+    except (ValueError, TypeError) as fallback_error:
+        warn_fallback("style.parse", fallback_error)
     return TextStyle()
 
 
 @router.get("/prompt-config", response_model=PromptConfigOut)
 def get_prompt_config(locale: Optional[str] = None):
+    return _read_prompt_config(locale, public=True)
+
+
+@router.get("/prompt-config/admin", response_model=PromptConfigOut)
+def admin_prompt_config():
+    return _read_prompt_config(None, public=False)
+
+
+def _read_prompt_config(locale: Optional[str], public: bool):
     sys_prompt = ""
     suggestions = []
     banned = []
@@ -467,11 +598,9 @@ def get_prompt_config(locale: Optional[str] = None):
     welcome_style = TextStyle()
     input_placeholder_style = TextStyle()
     with get_db() as db:
-        rows = db.execute(
-            select(AiPromptConfig).where(
-                AiPromptConfig.type.in_(PROMPT_CONFIG_TYPES)
-            ).order_by(AiPromptConfig.type, AiPromptConfig.sort_order)
-        ).scalars().all()
+        types = [kind for kind in PROMPT_CONFIG_TYPES if not public or
+                 kind not in {"system_prompt", "banned_word", "banned_threshold"}]
+        rows = db.execute(ordered_prompts(types)).scalars().all()
         for r in rows:
             if r.type == "system_prompt":
                 sys_prompt = r.content or ""
@@ -482,8 +611,8 @@ def get_prompt_config(locale: Optional[str] = None):
             elif r.type == "banned_threshold":
                 try:
                     threshold = float(r.content)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as fallback_error:
+                    warn_fallback("threshold.parse", fallback_error)
             elif r.type == "welcome_message":
                 welcome_message = r.content
             elif r.type == "input_placeholder":
@@ -512,36 +641,30 @@ def get_prompt_config(locale: Optional[str] = None):
 
 @router.post("/prompt-config", response_model=StatusOut)
 def save_prompt_config(req: PromptConfigSaveRequest, locale: Optional[str] = None):
-    # 英文界面保存时，把未修改的译文还原为中文原文，避免覆盖源内容
-    if _is_target(locale):
-        req.system_prompt = _tr_restore(req.system_prompt, locale)
-        req.welcome_message = _tr_restore(req.welcome_message, locale)
-        req.input_placeholder = _tr_restore(req.input_placeholder, locale)
-        req.suggestions = _tr_restore_many(req.suggestions or [], locale)
-        req.banned_words = _tr_restore_many(req.banned_words or [], locale)
-    # 系统提示词、推荐话术、违禁词、禁答阈值、UI 文案统一持久化到 ai_prompt_config 表
+    # PATCH semantics for the existing POST. Absent settings must survive partial editors.
+    aliases = {"suggestions": "suggestion", "banned_words": "banned_word"}
+    changed = req.model_dump(exclude_unset=True)
+    to_write = {}
+    for field, value in changed.items():
+        kind = aliases.get(field, field)
+        if kind not in PROMPT_CONFIG_TYPES:
+            raise HTTPException(400, "Unknown prompt field")
+        if value is None:
+            values = []
+        elif isinstance(value, list):
+            values = value
+        elif isinstance(value, dict):
+            values = [json.dumps(value, ensure_ascii=False)]
+        else:
+            values = [str(value)]
+        to_write[kind] = [v.strip() for v in values if v.strip()]
     with get_db() as db:
-        db.execute(sa_delete(AiPromptConfig).where(
-            AiPromptConfig.type.in_(PROMPT_CONFIG_TYPES)
-        ))
-        if req.system_prompt and req.system_prompt.strip():
-            db.add(AiPromptConfig(type="system_prompt", content=req.system_prompt.strip(), sort_order=0))
-        for i, s in enumerate(req.suggestions):
-            if s.strip():
-                db.add(AiPromptConfig(type="suggestion", content=s.strip(), sort_order=i))
-        for i, b in enumerate(req.banned_words):
-            if b.strip():
-                db.add(AiPromptConfig(type="banned_word", content=b.strip(), sort_order=i))
-        if req.banned_threshold is not None:
-            db.add(AiPromptConfig(type="banned_threshold", content=str(req.banned_threshold), sort_order=0))
-        if req.welcome_message is not None and req.welcome_message.strip():
-            db.add(AiPromptConfig(type="welcome_message", content=req.welcome_message.strip(), sort_order=0))
-        if req.input_placeholder is not None and req.input_placeholder.strip():
-            db.add(AiPromptConfig(type="input_placeholder", content=req.input_placeholder.strip(), sort_order=0))
-        if req.welcome_message_style is not None:
-            db.add(AiPromptConfig(type="welcome_message_style", content=json.dumps(req.welcome_message_style.model_dump(), ensure_ascii=False), sort_order=0))
-        if req.input_placeholder_style is not None:
-            db.add(AiPromptConfig(type="input_placeholder_style", content=json.dumps(req.input_placeholder_style.model_dump(), ensure_ascii=False), sort_order=0))
+        from sqlalchemy import text
+        db.execute(text("SELECT pg_advisory_xact_lock(2100014)"))
+        for kind, values in to_write.items():
+            db.execute(sa_delete(AiPromptConfig).where(AiPromptConfig.type == kind))
+            for i, content in enumerate(values):
+                db.add(AiPromptConfig(type=kind, content=content, sort_order=i))
     # Also sync to in-memory config so current sessions pick it up
     eng = get_engine()
     eng.build_system_prompt()
@@ -609,8 +732,8 @@ def _parse_suggestions(text: str, count: int) -> List[str]:
                             items.append(q)
                 if items:
                     return items[:count]
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        warn_fallback("suggestions.parse", fallback_error)
     items = []
     for line in text.splitlines():
         line = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)、])\s*", "", line).strip()
@@ -628,10 +751,9 @@ def generate_suggestions(req: SuggestionsGenerateRequest):
     lang = (req.language or "zh").lower()
     lang_key = "en" if lang.startswith("en") else "zh"
 
-    # 1) 知识库范围：请求指定 → RAG 关联 → 全部
-    kb_ids = req.kb_ids or None
-    if not kb_ids:
-        kb_ids = list(eng.rag_kb_ids) if eng.rag_kb_ids else None
+    from advisor import site_libraries
+    allowed = site_libraries()
+    kb_ids = [kid for kid in (req.kb_ids or allowed) if kid in allowed]
 
     chunks = ke.sample_chunks(kb_ids, limit=200)
     if not chunks:
@@ -918,6 +1040,35 @@ def test_model_connectivity(req: TestConnectivityRequest):
 
 # ── Memory ────────────────────────────────────────────────────────
 
+class MemoryLookup(BaseModel):
+    username: str = Field(max_length=128)
+    role: str = Field(default="", max_length=64)
+    filename: str = Field(default="profile.md", max_length=255)
+
+
+class MemorySearch(MemoryLookup):
+    keyword: str = Field(max_length=512)
+
+
+class MemoryUpdate(MemoryLookup):
+    content: str
+
+
+@router.post("/memory/search", response_model=MemorySearchOut)
+def search_memory_body(req: MemorySearch):
+    return search_memory(req.keyword, req.username, req.role)
+
+
+@router.post("/memory/file/read", response_model=MemoryFileContentOut)
+def read_memory_body(req: MemoryLookup):
+    return get_memory_file(req.username, req.filename, req.role, "")
+
+
+@router.post("/memory/file/save", response_model=StatusOut)
+def save_memory_body(req: MemoryUpdate):
+    return save_memory_file(req.username, req.filename, req.role, "", MemoryFileSaveRequest(content=req.content))
+
+
 @router.get("/memory/search", response_model=MemorySearchOut)
 def search_memory(keyword: str = Query(...), username: str = Query(...), role: str = Query("")):
     # 记忆严格按用户隔离：必须指定 username，仅检索该用户的记忆
@@ -1055,25 +1206,17 @@ def get_rag_config():
 @router.post("/rag-config", response_model=StatusOut)
 def update_rag_config(req: _RagConfigUpdateRequest):
     eng = get_engine()
-    if req.enabled is not None:
-        eng.rag_enabled = req.enabled
-    if req.kb_ids is not None:
-        eng.rag_kb_ids = req.kb_ids
-    if req.top_k is not None:
-        eng.rag_top_k = req.top_k
-    if req.threshold is not None:
-        eng.rag_threshold = req.threshold
-    if req.max_threshold is not None:
-        eng.rag_max_threshold = req.max_threshold
-    if req.reranker_enabled is not None:
-        eng.rag_reranker_enabled = req.reranker_enabled
-    if req.reranker_model is not None:
-        eng.rag_reranker_model = req.reranker_model
-    # 持久化到 system_configs 表，重启后仍生效
+    changes = {"rag_"+field:value for field,value in req.model_dump(exclude_none=True).items()}
+    if "rag_kb_ids" in changes:
+        valid = {kb["id"] for kb in eng.ke.list_kbs()}
+        if not set(changes["rag_kb_ids"]).issubset(valid):
+            raise HTTPException(400, "Unknown site library")
     try:
-        save_rag_config_to_db({key: getattr(eng, attr) for attr, key in DB_RAG_KEY_MAP.items()})
-    except Exception as e:
-        return StatusOut(status="error", message=f"RAG config saved in memory but failed to persist: {e}")
+        save_rag_config_to_db({DB_RAG_KEY_MAP[field]:value for field,value in changes.items()})
+    except Exception:
+        raise HTTPException(503, "Could not save retrieval settings") from None
+    for field,value in changes.items():
+        setattr(eng,field,value)
     return StatusOut(status="ok", message="RAG config updated")
 
 
@@ -1137,6 +1280,10 @@ def update_knowledge_base(kb_id: int = Path(..., description=KB_ID_DESCRIPTION),
     if not kb:
         raise HTTPException(404, KB_NOT_FOUND)
     kwargs = req.model_dump(exclude_none=True)
+    if "group_name" in kwargs:
+        kwargs["group_name"] = kwargs["group_name"].strip()
+    if kwargs.get("public_enabled",kb.public_enabled) and not kwargs.get("group_name",kb.group_name):
+        raise HTTPException(400, "A public library requires a group")
     if _is_target(locale):
         if kwargs.get("name"):
             kwargs["name"] = _tr_restore(kwargs["name"], locale)
@@ -1271,9 +1418,12 @@ def delete_document(doc_id: int = Path(...)):
 def search_knowledge(req: KnowledgeSearchRequest):
     ke = _get_ke()
     if req.kb_id:
+        kb = ke.get_kb(req.kb_id)
+        if not kb or (req.group_name and req.group_name != kb.group_name):
+            return KnowledgeSearchOut(results=[])
         results = ke.search(req.kb_id, req.query, req.top_k, req.threshold, req.max_threshold)
     else:
-        results = ke.search_all_kbs(req.query, req.top_k, req.threshold, req.max_threshold)
+        results = ke.search_all_kbs(req.query, req.top_k, req.threshold, req.max_threshold, req.group_name)
     return KnowledgeSearchOut(results=[
         KnowledgeChunkOut(**r) for r in results
     ])
@@ -1350,21 +1500,10 @@ SEO_GENERATE_SYSTEM_PROMPT = """你是一位资深的中文 SEO 与 GEO/AEO 优�
 def _seo_generate_system_prompt() -> str:
     """SEO/GEO 生成系统提示词：站点身份从 system_configs.site_brand 动态读取；
     未配置品牌信息时使用中性表述，避免在代码中硬编码任何业务内容。"""
-    name = ""
-    full = ""
-    try:
-        with get_db() as db:
-            row = db.execute(
-                "SELECT config_value FROM system_configs WHERE config_key = :k",
-                {"k": "site_brand"},
-            ).fetchone()
-            if row and row[0] and str(row[0]).strip():
-                data = json.loads(str(row[0]).strip())
-                if isinstance(data, dict):
-                    name = str(data.get("siteName") or "").strip()
-                    full = str(data.get("siteFullName") or "").strip()
-    except Exception as e:
-        logger.warning("Failed to read site_brand for SEO prompt: %s", e)
+    from ai_md import _site_brand
+    brand = _site_brand()
+    name = str(brand.get("siteName") or "").strip()
+    full = str(brand.get("siteFullName") or "").strip()
     if full and name and full != name:
         subject = f"「{name}」（{full}）"
     elif full or name:
@@ -1449,6 +1588,45 @@ def _generate_one(client: AIClient, page, sp: str) -> dict:
     }
 
 
+def published_source(item_id: int):
+    from detail_html import load_detail
+    from sqlalchemy import text
+    with get_db() as db:
+        row = db.execute(text("SELECT module_key,slug FROM content_items WHERE id=:id AND status=1 AND deleted=0"),
+                         {"id": item_id}).first()
+    if not row:
+        raise HTTPException(404, "Published page required")
+    item, _, _ = load_detail(row[0], row[1])
+    if item["id"] != item_id:
+        raise HTTPException(409, "Page changed")
+    return item
+
+
+@router.post("/editorial/{item_id}/{format_name}")
+def suggest_content(item_id: int, format_name: str):
+    from detail_html import body_text
+    from ai_md import _site_brand
+    from editorial import generate
+    return generate(_gen_client(), _site_brand(), published_source(item_id), body_text, format_name)
+
+
+@router.post("/seo/generate/{item_id}", response_model=SeoGenerateResult)
+def suggest_metadata(item_id: int):
+    from detail_html import body_text
+    from schemas import SeoGeneratePage
+    item = published_source(item_id)
+    page = SeoGeneratePage(key=str(item_id), title=item["title"], page_type=item["module_key"],
+                           context=((item["summary"] or "")+"\n"+body_text(item))[:6000])
+    try:
+        result = _generate_one(_gen_client(), page, _seo_generate_system_prompt())
+    except Exception as error:
+        logger.warning("Metadata generation unavailable (%s)",type(error).__name__)
+        raise HTTPException(503, "Generation unavailable") from None
+    if not result["description"] or not result["keywords"]:
+        raise HTTPException(502, "Incomplete result")
+    return SeoGenerateResult(**result)
+
+
 @router.post("/seo/generate", response_model=SeoGenerateResponse)
 def seo_generate(req: SeoGenerateRequest):
     """为多个页面批量生成 SEO/GEO 内容（description/keywords/geo_summary/词库/FAQ）。"""
@@ -1499,12 +1677,14 @@ def _session_to_out(s) -> SessionOut:
         title=s.title or s.session_id,
         username=s.username or "",
         message_count=len(s.messages),
-        created_at=_time.strftime("%Y-%m-%dT%H:%M:%S", _time.localtime(s.created_at)),
-        last_active=_time.strftime("%Y-%m-%dT%H:%M:%S", _time.localtime(s.updated_at)),
+        created_at=datetime.fromtimestamp(s.created_at, timezone.utc).isoformat(),
+        last_active=datetime.fromtimestamp(s.updated_at, timezone.utc).isoformat(),
     )
 
 
 app.include_router(router)
+from detail_html import router as detail_router
+app.include_router(detail_router)
 
 # ── GEO .md 页面（/ai/md/*，动态 Markdown 版本） ────────────────────
 from ai_md import router as ai_md_router
@@ -1526,4 +1706,4 @@ if __name__ == "__main__":
     workers = max(2, multiprocessing.cpu_count() // 2)
     host = os.getenv("PYTHON_HOST", "127.0.0.1")
     port = int(os.getenv("PYTHON_PORT", "8000"))
-    uvicorn.run("api:app", host=host, port=port, workers=workers)
+    uvicorn.run("api:app", host=host, port=port, workers=workers, access_log=False)

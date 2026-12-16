@@ -37,6 +37,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -303,9 +305,15 @@ public class UserServiceImpl implements UserService {
         voPage.setPages(userPage.getPages());
         voPage.setCurrent(userPage.getCurrent());
         voPage.setSize(userPage.getSize());
+        List<String> roles = userPage.getRecords().stream()
+                .map(User::getRole).filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        // Page-local only. Permission edits must be visible on the very next request.
+        Map<String, List<String>> grants = roles.isEmpty() ? Collections.emptyMap()
+                : permissionMapper.findGrants(roles).stream().collect(Collectors.groupingBy(
+                        PermissionMapper.Grant::getRole,
+                        Collectors.mapping(PermissionMapper.Grant::getCode, Collectors.toList())));
         voPage.setRecords(userPage.getRecords().stream()
-                .map(u -> toUserVO(u, permissionMapper.findByRole(u.getRole()).stream()
-                        .map(Permission::getCode).collect(Collectors.toList())))
+                .map(u -> toUserVO(u, grants.getOrDefault(u.getRole(), Collections.emptyList())))
                 .collect(Collectors.toList()));
         return voPage;
     }

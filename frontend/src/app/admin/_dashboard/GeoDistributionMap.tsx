@@ -8,17 +8,17 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { normalizeProvince, normalizeCountry } from './geoNameMap';
 import { loadGeoMap } from './geoData';
 
-type Source = 'all' | 'visit' | 'lead';
+import ReportRange from './ReportRange';
+
+type Source = 'visit' | 'lead';
 type Scope = 'china' | 'world';
 
 const SOURCES: { key: Source; label: string }[] = [
-  { key: 'all', label: 'admin.ui.dashboard.geoTabAll' },
   { key: 'visit', label: 'admin.ui.dashboard.geoTabVisit' },
   { key: 'lead', label: 'admin.ui.dashboard.geoTabLead' },
 ];
 
 const SOURCE_TAG: Record<Source, string> = {
-  all: 'admin.ui.dashboard.geoSourceAll',
   visit: 'admin.ui.dashboard.geoTabVisit',
   lead: 'admin.ui.dashboard.geoTabLead',
 };
@@ -26,7 +26,10 @@ const SOURCE_TAG: Record<Source, string> = {
 export default function GeoDistributionMap() {
   const { t } = useI18n();
   const [scope, setScope] = useState<Scope>('china');
-  const [source, setSource] = useState<Source>('all');
+  const [source, setSource] = useState<Source>('visit');
+  const [range, setRange] = useState('today');
+  const [error, setError] = useState(false);
+  const [attempt, retry] = useState(0);
   const [items, setItems] = useState<{ name: string; value: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
@@ -40,12 +43,15 @@ export default function GeoDistributionMap() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    adminApi.stats.geoDistribution({ scope, source })
-      .then(res => { if (!cancelled) setItems(res.data || []); })
-      .catch(() => { if (!cancelled) setItems([]); })
+    setError(false);
+    setItems([]);
+    adminApi.stats.geoDistribution({ scope, source, range })
+      .then(res => { if (res.code !== 200 || !Array.isArray(res.data)) throw new Error('Geography unavailable');
+        if (!cancelled) setItems(res.data); })
+      .catch(() => { if (!cancelled) setError(true); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [scope, source]);
+  }, [scope, source, range, attempt]);
 
   useEffect(() => {
     let disposed = false;
@@ -96,7 +102,13 @@ export default function GeoDistributionMap() {
       if (cancelled) return;
 
       const normalize = scope === 'china' ? normalizeProvince : normalizeCountry;
-      const data = items.map(d => ({ name: normalize(d.name), value: d.value }));
+      const merged = new Map<string, number>();
+      for (const row of items) {
+        if (row.name === '未知' || row.name === '境外') continue;
+        const name = normalize(row.name);
+        merged.set(name, (merged.get(name) || 0) + row.value);
+      }
+      const data = Array.from(merged, ([name, value]) => ({ name, value }));
       const max = Math.max(...data.map(d => d.value), 1);
       chart.setOption({
         tooltip: {
@@ -131,10 +143,10 @@ export default function GeoDistributionMap() {
   }, [ready, scope, items]);
 
   const showOverlay = !ready || failed || loading;
-  const overlayText = failed ? t('admin.ui.dashboard.geoEmpty') : t('common.loading');
+  const overlayText = failed ? t('admin.ui.dashboard.mapError') : t('common.loading');
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200/80 p-5 mb-6">
+    <div data-report="geo" className="bg-white rounded-lg border border-gray-200/80 p-5 mb-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2.5">
           <div className="p-1.5 rounded-md text-gray-400"><MapPin className="w-4 h-4" /></div>
@@ -143,11 +155,12 @@ export default function GeoDistributionMap() {
             {t('admin.ui.dashboard.geoSourcePrefix')}{t(SOURCE_TAG[source])}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <ReportRange value={range} onChange={setRange} />
           <div className="flex items-center gap-1">
             {SOURCES.map(s => (
               <button
-                key={s.key}
+                key={s.key} aria-pressed={source === s.key}
                 onClick={() => setSource(s.key)}
                 className={cn(
                   'px-2.5 py-1 text-xs font-medium rounded-md transition-all duration-150',
@@ -175,7 +188,15 @@ export default function GeoDistributionMap() {
           </div>
         </div>
       </div>
-      <div className="relative">
+      {error && <p role="alert">{t('admin.ui.dashboard.reportError')}
+        <button className="ml-2 underline" onClick={() => retry(n => n + 1)}>{t('publicComp.retry')}</button>
+      </p>}
+      {!loading && !error && <p role="status" className="flex flex-wrap gap-4 text-sm text-gray-600">
+        <span>{t('admin.ui.dashboard.totalRows')} {items.reduce((n, i) => n + i.value, 0)}</span>
+        <span>{t('admin.ui.dashboard.missingGeo')} {items.find(i => i.name === '未知')?.value || 0}</span>
+        {scope === 'china' && <span>{t('admin.ui.dashboard.overseas')} {items.find(i => i.name === '境外')?.value || 0}</span>}
+      </p>}
+      <div className="relative" hidden={error}>
         <div ref={containerRef} className="w-full h-[560px]" />
         {showOverlay && (
           <div className="absolute inset-0 flex items-center justify-center bg-white/70">

@@ -1,6 +1,7 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
 import { AboutSection } from '@/types';
 import { Plus, Pencil, Trash2, Loader2, Phone, SaveAll, RefreshCw as RefreshCwIcon, AlertCircle, Check, GripVertical, Globe, MapPin, Mail, MessageCircle, Send, Headphones, Clock, Building2, QrCode } from 'lucide-react';
@@ -185,7 +186,7 @@ export default function AdminAbout() {
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [savingContacts, setSavingContacts] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await adminApi.aboutSections.list();
@@ -195,9 +196,9 @@ export default function AdminAbout() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     adminApi.contacts.list().then(res => {
@@ -398,7 +399,7 @@ export default function AdminAbout() {
                 </td>
                 <td className="py-3 px-4 text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <button
+                    <button aria-label={buttonLabel('publicComp.edit')}
                       onClick={() => {
                         setEditing(item);
                         setShowForm(true);
@@ -407,7 +408,7 @@ export default function AdminAbout() {
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button
+                    <button aria-label={buttonLabel('publicComp.delete')}
                       onClick={() => handleDelete(item)}
                       className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
                     >

@@ -17,6 +17,7 @@ The recommendation catalog is sourced from the SEO/GEO config table
 configured Canonical URLs verbatim.
 """
 
+from fallback_log import warn_fallback
 import re
 import time
 import math
@@ -165,8 +166,8 @@ class IntentRecognizer:
                 "SELECT module_key, module_name FROM core_modules"
             )).fetchall():
                 mod_names[mr[0]] = mr[1]
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("catalog.modules", fallback_error)
         return mod_names
 
     @staticmethod
@@ -518,17 +519,7 @@ class IntentRecognizer:
         """Generate AI prompt context for collecting lead info."""
         mode_names = {"demo": "产品演示预约", "solution": "定制方案咨询", "case": "案例咨询", "consult": "商务咨询"}
         mode_name = mode_names.get(mode, "咨询")
-        if has_user_info:
-            return (
-                f"\n\n## 用户意图：{mode_name}\n"
-                f"用户想要{mode_name}，用户的个人信息已由系统自动获取，无需询问。\n"
-                f"请直接询问用户的具体需求描述，收集到需求后告知用户信息已提交，系统会自动处理。"
-            )
-        else:
-            return (
-                f"\n\n## 用户意图：{mode_name}\n"
-                f"用户想要{mode_name}，请引导用户填写页面上的表单完成提交。"
-            )
+        return f"用户想要{mode_name}。可以提示访客主动选择咨询表单，不得声称已自动提交。"
 
     def format_catalog_context(self, matches: Optional[List[Dict]] = None) -> str:
         """Render the content catalog for the AI prompt.

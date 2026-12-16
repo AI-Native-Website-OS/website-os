@@ -10,6 +10,10 @@ export interface ThemeConfig {
 
 function applyTheme(theme: ThemeConfig | null | undefined) {
   if (!theme) return;
+  try {
+    const { themeMode, primaryColor } = theme;
+    sessionStorage.setItem('public-theme', JSON.stringify({ themeMode, primaryColor }));
+  } catch { /* Storage is optional. */ }
   if (theme.themeMode) {
     const dark =
       theme.themeMode === 'dark' ||

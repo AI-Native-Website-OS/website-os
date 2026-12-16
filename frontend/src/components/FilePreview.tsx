@@ -1,5 +1,7 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
 import { useEffect, useRef, useState } from 'react';
 import { X, FileText, AlertCircle, Download } from 'lucide-react';
 import * as mammoth from 'mammoth';
@@ -12,6 +14,8 @@ interface FilePreviewProps {
   fileUrl: string;
   fileName: string;
   onClose: () => void;
+  onDownload?: () => void;
+  fileBlob?: Blob;
 }
 
 type SheetData = { name: string; rows: string[][] };
@@ -48,7 +52,7 @@ async function sanitizePptxPackage(buffer: ArrayBuffer): Promise<ArrayBuffer> {
   }
 }
 
-export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewProps) {
+export default function FilePreview({ fileUrl, fileName, onClose, onDownload, fileBlob }: FilePreviewProps) {
   const { t } = useI18n();
   const ext = getExtension(fileUrl, fileName);
   const isPdf = ext === '.pdf';
@@ -77,18 +81,18 @@ export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewP
     const run = async () => {
       try {
         if (isTxt || isMd) {
-          const res = await fetch(fileUrl);
+          const res = fileBlob ? new Response(fileBlob) : await fetch(fileUrl);
           if (!res.ok) throw new Error('Failed to fetch');
           const text = await res.text();
           if (!cancelled) setTextContent(text);
         } else if (isDocx) {
-          const res = await fetch(fileUrl);
+          const res = fileBlob ? new Response(fileBlob) : await fetch(fileUrl);
           if (!res.ok) throw new Error('Failed to fetch');
           const buffer = await res.arrayBuffer();
           const result = await mammoth.convertToHtml({ arrayBuffer: buffer });
           if (!cancelled) setHtmlContent(result.value);
         } else if (isSheet) {
-          const res = await fetch(fileUrl);
+          const res = fileBlob ? new Response(fileBlob) : await fetch(fileUrl);
           if (!res.ok) throw new Error('Failed to fetch');
           const workbook = ext === '.csv'
             ? XLSX.read(await res.text(), { type: 'string' })
@@ -101,7 +105,7 @@ export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewP
           });
           if (!cancelled) { setSheets(parsed); setActiveSheet(0); }
         } else if (isPptx) {
-          const res = await fetch(fileUrl);
+          const res = fileBlob ? new Response(fileBlob) : await fetch(fileUrl);
           if (!res.ok) throw new Error('Failed to fetch');
           const raw = await res.arrayBuffer();
           const buffer = await sanitizePptxPackage(raw);
@@ -121,9 +125,10 @@ export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewP
 
     run();
     return () => { cancelled = true; };
-  }, [fileUrl, ext, isTxt, isMd, isDocx, isSheet, isPptx, isUnsupported]);
+  }, [fileUrl, fileBlob, ext, isTxt, isMd, isDocx, isSheet, isPptx, isUnsupported]);
 
   const handleDownload = () => {
+    if (onDownload) return onDownload();
     downloadFile(fileUrl, fileName).catch(() => window.open(fileUrl, '_blank'));
   };
 
@@ -180,7 +185,7 @@ export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewP
 
     if (isDocx && htmlContent !== null) {
       return (
-        <div className="w-full min-h-[75vh] rounded-lg bg-white p-8 overflow-auto prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: htmlContent }} />
+        <div className="w-full min-h-[75vh] rounded-lg bg-white p-8 overflow-auto prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: sanitizeHtml(htmlContent, true) }} />
       );
     }
 
@@ -243,7 +248,7 @@ export default function FilePreview({ fileUrl, fileName, onClose }: FilePreviewP
             <button onClick={handleDownload} className="p-1.5 text-gray-400 hover:text-black transition-colors" title={t('publicComp.download')}>
               <Download className="w-5 h-5" />
             </button>
-            <button onClick={onClose} className="p-1.5 text-gray-400 hover:text-black transition-colors">
+            <button aria-label={buttonLabel('publicComp.close')} onClick={onClose} className="p-1.5 text-gray-400 hover:text-black transition-colors">
               <X className="w-5 h-5" />
             </button>
           </div>

@@ -6,19 +6,17 @@
 内容由数据库实时渲染（seo_configs / core_modules / content_categories /
 content_items / about_sections / faqs / contacts），无需前端构建。
 
-顶部使用 llms-txt 包解析 llms.txt（parse_llms_file），提取站点标题/摘要
-作为 Markdown 页面的统一上下文头（站点身份 + blockquote 摘要）。
+站点身份以运营配置为准，不读取本地草稿或历史导出。
 """
-import logging
-import os
-from pathlib import Path
+from sqlalchemy import text
+from detail_html import body_text, load_detail
+import json
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from db import get_db
-
-logger = logging.getLogger("ai_md")
 
 router = APIRouter()
 
@@ -36,22 +34,19 @@ MD_CTX_HEADER = (
 
 # ── 站点身份（system_configs.site_brand，随 SEO/GEO 配置动态生效） ─────
 
+def _setting(key):
+    with get_db() as db:
+        value = db.execute(text("SELECT config_value FROM system_configs WHERE config_key=:k"),
+                           {"k": key}).scalar()
+    return str(value or "").strip()
+
+
 def _site_brand() -> dict:
-    """读取站点品牌配置（system_configs.site_brand JSON），失败或未配置返回空字典。"""
     try:
-        with get_db() as db:
-            row = db.execute(
-                "SELECT config_value FROM system_configs WHERE config_key = :k",
-                {"k": SITE_BRAND_CONFIG_KEY},
-            ).fetchone()
-            if row and row[0] and str(row[0]).strip():
-                import json
-                parsed = json.loads(str(row[0]).strip())
-                if isinstance(parsed, dict):
-                    return parsed
-    except Exception as e:
-        logger.warning("Failed to read site_brand: %s", e)
-    return {}
+        brand = json.loads(_setting(SITE_BRAND_CONFIG_KEY) or "{}")
+    except ValueError:
+        return {}
+    return brand if isinstance(brand, dict) else {}
 
 
 def _site_name() -> str:
@@ -66,93 +61,21 @@ def _site_description() -> str:
     return str(_site_brand().get("siteDescription") or "").strip()
 
 
-# ── llms.txt 读取（与 main.py 一致的探测路径） ─────────────────────
-
-def _read_llms_txt() -> str:
-    candidates = ["../frontend/dist/llms.txt", "../frontend/public/llms.txt"]
-    for p in candidates:
-        try:
-            path = Path(p)
-            if not path.is_absolute():
-                path = Path.cwd() / path
-            if path.exists():
-                text = path.read_text(encoding="utf-8")
-                if text.startswith("\ufeff"):
-                    text = text[1:]
-                return text
-        except Exception as e:
-            logger.warning("Failed to read llms.txt (%s): %s", p, e)
-    return ""
-
-
 def _llms_ctx() -> str:
-    """用 llms-txt 包解析 llms.txt，返回站点标题 + 摘要组成的上下文头；
-    包缺失或解析失败时退化为站点配置信息。"""
-    content = _read_llms_txt().strip()
-    title = _site_full_name() or _site_name()
-    desc = _site_description()
-    if content:
-        try:
-            from llms_txt import parse_llms_file
-            parsed = parse_llms_file(content)
-            if parsed is not None:
-                t = getattr(parsed, "title", None)
-                if t:
-                    title = str(t).strip() or title
-                # sections 是 dict[section_name -> list[Link]]，无 description 字段；
-                # 摘要取 blockquote 的首行（若 parse 未暴露，保留默认）。
-        except Exception as e:
-            logger.warning("llms-txt parse failed, using site config info: %s", e)
-    title = title or "本站"
-    desc_suffix = f" · {desc}" if desc else ""
-    return MD_CTX_HEADER.format(site=title, desc=desc_suffix)
+    brand = _site_brand()
+    title = brand.get("siteFullName") or brand.get("siteName") or "本站"
+    desc = brand.get("siteDescription")
+    return MD_CTX_HEADER.format(site=title, desc=f" · {desc}" if desc else "")
 
-
-# ── 站点基址（与后端 SeoSyncService.currentBaseUrl 同源） ───────────
 
 def _base_url() -> str:
-    try:
-        with get_db() as db:
-            row = db.execute(
-                "SELECT config_value FROM system_configs WHERE config_key = :k",
-                {"k": BASE_URL_CONFIG_KEY},
-            ).fetchone()
-            if row and row[0] and str(row[0]).strip():
-                return str(row[0]).strip()
-    except Exception as e:
-        logger.warning("Failed to read seo_site_url: %s", e)
-    return str(_site_brand().get("url") or "").strip()
-
-
-# ── HTML → Markdown ──────────────────────────────────────────────
-
-def _html_to_md(html: str) -> str:
-    if not html or not html.strip():
-        return ""
-    try:
-        from markdownify import markdownify as _m2md
-        return _m2md(html, heading_style="ATX", bullets="-").strip()
-    except Exception:
-        pass
-    try:
-        from bs4 import BeautifulSoup
-        soup = BeautifulSoup(html, "html.parser")
-        return soup.get_text("\n").strip()
-    except Exception:
-        import re
-        return re.sub(r"<[^>]+>", "", html).strip()
+    return (str(_site_brand().get("url") or "") or _setting(BASE_URL_CONFIG_KEY)).strip().rstrip("/")
 
 
 # ── URL 辅助 ─────────────────────────────────────────────────────
 
 def _query(param: str) -> str:
     return f"?{param}" if param else ""
-
-
-def _category_url(base: str, module_key: str, category_slug: str = "") -> str:
-    if category_slug:
-        return f"{base}/list/category?moduleKey={module_key}&categorySlug={category_slug}"
-    return f"{base}/list/category?moduleKey={module_key}"
 
 
 def _md_url(base: str, path: str, query: str = "") -> str:
@@ -166,14 +89,8 @@ def _append_keywords(sb: list, keywords) -> None:
         sb.append(f"**关键词**：{str(keywords).strip()}\n")
 
 
-# ── 数据查询（表缺失时静默降级） ─────────────────────────────────
-
 def _q(db, sql: str, params=None) -> list:
-    try:
-        return db.execute(sql, params or {}).fetchall()
-    except Exception as e:
-        logger.warning("ai_md query failed: %s", e)
-        return []
+    return db.execute(text(sql), params or {}).fetchall()
 
 
 def _q1(db, sql: str, params=None):
@@ -205,8 +122,10 @@ def _render_home() -> str:
         contacts = _q(db, "SELECT type, value FROM contacts ORDER BY sort_order, id")
 
         cfg = _q1(db, "SELECT title, description, geo_summary, keywords FROM seo_configs "
-                      "WHERE page_type = 'home' AND enabled = 1 ORDER BY id LIMIT 1")
+                      "WHERE page_type = 'home' AND page_id IS NULL AND enabled = 1 ORDER BY id DESC LIMIT 1")
 
+    if not any(m[0] == "home" for m in modules):
+        raise HTTPException(404, "页面未启用")
     content_modules = [m for m in modules if m[0] not in SYSTEM_PAGE_KEYS]
     about_row = next((m for m in modules if m[0] == "about"), None)
     about_label = (about_row[1] if about_row and about_row[1] else "关于我们")
@@ -226,8 +145,10 @@ def _render_home() -> str:
         desc_m = m[3] or ""
         link = _md_url(base, "/list/category", f"moduleKey={m[0]}")
         sb.append(f"- [{title_m}]({link})" + (f": {desc_m}" if desc_m else ""))
-    sb.append(f"\n## {about_label}\n")
-    sb.append(f"- [{about_label}]({_md_url(base, '/about')})")
+    if about_row:
+        sb.append(f"\n## {about_label}\n")
+        sb.append(f"- [{about_label}]({_md_url(base, '/about')})")
+    sb.append(f"\n- [AI Facts]({_md_url(base, '/ai-facts')})")
     sb.append("\n## 常见问题\n")
     sb.append(f"- [常见问题]({_md_url(base, '/faqs')})")
     if contacts:
@@ -267,11 +188,13 @@ def _collect_about_sections(sections, contacts):
 def _render_about() -> str:
     base = _base_url()
     with get_db() as db:
+        if not _q1(db, "SELECT 1 FROM core_modules WHERE module_key='about' AND status=1 AND deleted=0"):
+            raise HTTPException(404, "页面未启用")
         sections = _q(db, "SELECT section_type, title, subtitle, description, extra_data "
                           "FROM about_sections WHERE status = 1 ORDER BY sort_order, id")
         contacts = _q(db, "SELECT type, value FROM contacts ORDER BY sort_order, id")
         cfg = _q1(db, "SELECT title, description, geo_summary, keywords FROM seo_configs "
-                      "WHERE page_type = 'about' AND enabled = 1 ORDER BY id LIMIT 1")
+                      "WHERE page_type = 'about' AND page_id IS NULL AND enabled = 1 ORDER BY id DESC LIMIT 1")
 
     sb = [_llms_ctx()]
     _append_seo_header(sb, cfg, "关于我们")
@@ -304,7 +227,7 @@ def _render_faqs() -> str:
         faqs = _q(db, "SELECT question, answer, category FROM faqs "
                       "WHERE status = 1 AND deleted = 0 ORDER BY sort_order, id")
         cfg = _q1(db, "SELECT title, description, geo_summary, keywords FROM seo_configs "
-                      "WHERE page_type = 'faq' AND enabled = 1 ORDER BY id LIMIT 1")
+                      "WHERE page_type = 'faq' AND page_id IS NULL AND enabled = 1 ORDER BY id DESC LIMIT 1")
 
     sb = [_llms_ctx()]
     if cfg:
@@ -349,7 +272,8 @@ def _load_list_data(module_key: str, category_slug: str):
         sql_items = ("SELECT ci.title, ci.slug, ci.summary, cc.slug AS cat_slug "
                      "FROM content_items ci "
                      "LEFT JOIN content_categories cc ON cc.id = ci.category_id AND cc.status = 1 AND cc.deleted = 0 "
-                     "WHERE ci.module_key = :k AND ci.status = 1 AND ci.deleted = 0")
+                     "WHERE ci.module_key = :k AND ci.status = 1 AND ci.deleted = 0 "
+                     "AND (ci.category_id IS NULL OR cc.module_key=ci.module_key)")
         params = {"k": module_key}
         if cat_id:
             sql_items += " AND ci.category_id = :cid"
@@ -358,7 +282,7 @@ def _load_list_data(module_key: str, category_slug: str):
         items = _q(db, sql_items, params)
 
         cfg = _q1(db, "SELECT title, description, geo_summary, keywords FROM seo_configs "
-                      "WHERE page_type = :k AND enabled = 1 ORDER BY id LIMIT 1", {"k": module_key})
+                      "WHERE page_type = :k AND page_id IS NULL AND enabled = 1 ORDER BY id DESC LIMIT 1", {"k": module_key})
 
     return base, module, cats, items, cfg
 
@@ -373,9 +297,9 @@ def _append_list_items(sb: list, base: str, module_key: str, module_type, items)
         summary_i = it[2] or ""
         if it[3] and module_type == 1:
             link = _md_url(base, "/list/category/detail",
-                           f"moduleKey={module_key}&categorySlug={it[3]}&slug={it[1]}")
+                           urlencode({"moduleKey":module_key,"categorySlug":it[3],"slug":it[1]}))
         else:
-            link = _md_url(base, "/list/detail", f"moduleKey={module_key}&slug={it[1]}")
+            link = _md_url(base, "/list/detail", urlencode({"moduleKey":module_key,"slug":it[1]}))
         sb.append(f"- [{title_i}]({link})" + (f": {summary_i}" if summary_i else ""))
 
 
@@ -401,48 +325,47 @@ def _render_list(module_key: str, category_slug: str = "") -> str:
     if cats and not category_slug:
         sb.append("\n## 分类\n")
         for c in cats:
-            link = _category_url(base, module_key, c[2])
+            link = _md_url(base, "/list/category", urlencode({"moduleKey": module_key, "categorySlug": c[2]}))
             sb.append(f"- [{c[1]}]({link})" + (f": {c[3]}" if c[3] else ""))
 
     _append_list_items(sb, base, module_key, module_type, items)
     return "\n".join(sb) + "\n"
 
 
-def _render_detail(module_key: str, slug: str) -> str:
-    base = _base_url()
+def _render_detail(module_key: str, slug: str, category=None) -> str:
+    item, base, _ = load_detail(module_key, slug, category)
     with get_db() as db:
-        item = _q1(db, "SELECT title, summary, content, module_key, author, published_at "
-                       "FROM content_items WHERE module_key = :k AND slug = :s "
-                       "AND status = 1 AND deleted = 0",
-                   {"k": module_key, "s": slug})
-        if not item:
-            raise HTTPException(status_code=404, detail="内容不存在")
-        item_id = _q1(db, "SELECT id FROM content_items WHERE module_key = :k AND slug = :s",
-                      {"k": module_key, "s": slug})
-        faqs = []
-        if item_id:
-            faqs = _q(db, "SELECT question, answer FROM seo_faqs WHERE page_id = :pid "
-                          "ORDER BY sort_order, id", {"pid": item_id[0]})
-        cfg = None
-        if item_id:
-            cfg = _q1(db, "SELECT title, description, geo_summary, keywords FROM seo_configs "
-                          "WHERE page_type = :k AND page_id = :pid AND enabled = 1 ORDER BY id LIMIT 1",
-                      {"k": module_key, "pid": item_id[0]})
-
-    sb = [_llms_ctx()]
-    sb.append(f"# {item[0]}\n")
-    if item[1] and str(item[1]).strip():
-        sb.append(f"> {item[1]}\n")
-    _append_keywords(sb, cfg[3] if cfg else None)
-    body = _html_to_md(item[2] or "")
-    if body:
-        sb.append("\n" + body + "\n")
+        faqs = _q(db, """SELECT f.question,f.answer FROM seo_faqs f
+                    WHERE f.page_id=:id AND f.page_type=:module AND EXISTS
+                    (SELECT 1 FROM seo_configs s WHERE s.page_id=f.page_id
+                     AND s.page_type=f.page_type AND s.enabled=1)
+                    ORDER BY f.sort_order,f.id""", {"id":item["id"],"module":module_key})
+    sb = [_llms_ctx(), "# " + item["title"] + "\n"]
+    summary = item["geo_summary"] or item["summary"]
+    if summary:
+        sb.append("> " + summary + "\n")
+    _append_keywords(sb, item["keywords"])
+    sb.append(body_text(item))
     if faqs:
         sb.append("\n## 常见问题\n")
-        for f in faqs:
-            sb.append(f"**问：{f[0]}**\n\n{f[1]}\n")
-    sb.append(f"\n- [返回列表]({_md_url(base, '/list/category', f'moduleKey={module_key}')})")
+        for question, answer in faqs:
+            sb.append(f"**问：{question}**\n\n{answer}\n")
+    link = _md_url(base, "/list/category", urlencode({"moduleKey":module_key}))
+    sb.append(f"\n- [返回列表]({link})")
     return "\n".join(sb) + "\n"
+
+
+@router.get("/md/ai-facts", response_class=PlainTextResponse)
+def md_facts():
+    with get_db() as db:
+        rows = _q(db, """SELECT title,body,source,
+                     to_char(updated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI')
+                     FROM ai_facts WHERE published_at IS NOT NULL AND reviewer_id IS NOT NULL
+                     ORDER BY published_at DESC,id DESC""")
+    result = [_llms_ctx(), "# AI Facts\n"]
+    for title, body, source, updated in rows:
+        result.append(f"## {title}\n\n{body}\n\n[来源]({source}) · {updated} 北京时间\n")
+    return "\n".join(result)
 
 
 # ── 路由 ──────────────────────────────────────────────────────────
@@ -483,4 +406,4 @@ def md_detail(moduleKey: str = Query(""), slug: str = Query("")):
 def md_nested_detail(moduleKey: str = Query(""), categorySlug: str = Query(""), slug: str = Query("")):
     if not moduleKey or not categorySlug or not slug:
         raise HTTPException(status_code=400, detail="缺少 moduleKey / categorySlug / slug 参数")
-    return _render_detail(moduleKey, slug)
+    return _render_detail(moduleKey, slug, categorySlug)

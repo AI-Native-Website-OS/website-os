@@ -10,6 +10,24 @@ export interface ContentModuleCategory {
   createdAt: string;
 }
 
+export interface ForbiddenTopic {
+  id: number;
+  name: string;
+  description?: string;
+  threshold?: number;
+  enabled: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ForbiddenTopicExample {
+  id: number;
+  topicId: number;
+  content: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ContentItem {
   id: number;
   moduleKey: string;
@@ -33,6 +51,7 @@ export interface ContentItem {
   source?: string;
   downloadCount?: number;
   requireForm?: number;
+  whitepaper?: boolean;
   seoTitle?: string;
   seoDescription?: string;
   viewCount?: number;
@@ -68,7 +87,19 @@ export interface Faq {
   createdAt: string;
 }
 
+export interface LeadActivity {
+  id: number;
+  activityType: string;
+  operatorId?: number;
+  createdAt: string;
+  content: string;
+}
+
 export interface Lead {
+  jobTitle?: string;
+  resourceTitle?: string;
+  actionType?: string;
+  grade?: string;
   id: number;
   name: string;
   company: string;
@@ -358,7 +389,6 @@ export interface User {
 
 export interface LoginResponse {
   token: string;
-  refreshToken: string;
   user: User;
   permissions: string[];
 }
@@ -517,7 +547,7 @@ export interface KnowledgeDocument {
 export interface SessionOut {
   session_id: string;
   title: string;
-  username?: string;
+  username?: string | null;
   message_count: number;
   created_at: string;
   last_active: string;
@@ -530,9 +560,14 @@ export interface AttachmentOut {
 }
 
 export interface MessageOut {
+  id?: number;
+  question_id?: number;
+  processing_status?: 'processing' | 'answered' | 'handoff' | 'timeout' | 'failed' | 'stopped';
   role: string;
-  content: any;
-  reasoning?: any;
+  content: unknown;
+  reasoning?: unknown;
+  error?: unknown;
+  decision?: import('@/lib/chatHistory').Decision;
   attachments?: AttachmentOut[];
   images?: string[];
   display_content?: string;
@@ -546,8 +581,8 @@ export interface SessionHistoryOut {
 
 export interface SessionCreateRequest {
   title?: string;
-  system_prompt?: string;
-  model?: string;
+  system_prompt?: string | null;
+  model?: string | null;
 }
 
 export interface ConfigOut {
@@ -632,13 +667,15 @@ export interface TokenLogEntryOut {
 }
 
 export interface MemorySearchOut {
-  results: Record<string, any>[];
+  results: Record<string, unknown>[];
 }
 
 export interface MemoryFileInfo {
   username: string;
   filename: string;
-  role?: string;
+  role: string;
+  file_type: string;
+  content: string;
   size: number;
   line_count: number;
   updated_at: string;
@@ -677,16 +714,7 @@ export interface PromptConfigOut {
   input_placeholder_style?: TextStyle;
 }
 
-export interface PromptConfigSaveRequest {
-  system_prompt: string;
-  suggestions: string[];
-  banned_words: string[];
-  banned_threshold?: number;
-  welcome_message?: string;
-  input_placeholder?: string;
-  welcome_message_style?: TextStyle;
-  input_placeholder_style?: TextStyle;
-}
+export type PromptConfigSaveRequest = Partial<PromptConfigOut>;
 
 export interface SuggestionsGenerateRequest {
   kb_ids?: number[];
@@ -715,6 +743,8 @@ export interface ModelConfigSaveRequest {
 // ── 知识库 ───────────────────────────────────────────────
 
 export interface KnowledgeBaseOut {
+  group_name?: string;
+  public_enabled?: boolean;
   id: number;
   name: string;
   description: string;
@@ -760,6 +790,8 @@ export interface KnowledgeBaseCreateRequest {
 }
 
 export interface KnowledgeBaseUpdateRequest {
+  group_name?: string;
+  public_enabled?: boolean;
   name?: string;
   description?: string;
   chunk_size?: number;
@@ -846,4 +878,17 @@ export interface RagConfigUpdateRequest {
   max_threshold?: number;
   reranker_enabled?: boolean;
   reranker_model?: string;
+}
+
+export interface VisitSummary {
+  id: number;
+  pageUrl: string;
+  referer: string;
+  visitTime: string;
+  signedIn: boolean;
+  ipAddress?: string;
+  country?: string;
+  province?: string;
+  city?: string;
+  duration?: number;
 }

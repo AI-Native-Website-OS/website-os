@@ -1,7 +1,9 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useAuth } from '@/hooks/useAuth';
 import { adminApi } from '@/lib/adminApi';
 import { CoreModule } from '@/types';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -11,6 +13,28 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { isSystemPageModuleKey } from '@/lib/moduleConfig';
 
 const builtinKeys = ['products', 'solutions', 'cases', 'resources'];
+
+function contentHref(key: string) {
+  if (key === 'home') return '/admin/home';
+  if (key === 'about') return '/admin/about';
+  return '/admin/content?module=' + encodeURIComponent(key);
+}
+
+function ModuleName({ item }: { item: CoreModule }) {
+  const { user, hasPermission } = useAuth();
+  const key = item.moduleKey;
+  const label = item.moduleName || key || '-';
+  const permission = key === 'home' ? 'home_section:view'
+    : key === 'about' ? 'about_section:view' : 'core_module:view';
+  if (!key || (user?.role !== 'SUPER_ADMIN' && !hasPermission(permission))) return <>{label}</>;
+
+  return (
+    <Link href={contentHref(key)} draggable={false}
+      className="text-black hover:underline underline-offset-4 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2">
+      {label}
+    </Link>
+  );
+}
 
 export default function AdminModules() {
   const [modules, setModules] = useState<CoreModule[]>([]);
@@ -29,7 +53,7 @@ export default function AdminModules() {
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('core-modules-changed'));
   };
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await adminApi.coreModules.all();
@@ -39,9 +63,9 @@ export default function AdminModules() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, [load]);
 
   const handleSave = async (formData: Partial<CoreModule>) => {
     setSaving(true);
@@ -169,7 +193,7 @@ export default function AdminModules() {
             className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm"
           />
         </div>
-        <button onClick={() => { setKeyword(''); load(); }} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">
+        <button aria-label={buttonLabel('publicComp.refresh')} onClick={() => { setKeyword(''); load(); }} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
@@ -207,8 +231,8 @@ export default function AdminModules() {
                     <GripVertical className="w-4 h-4" />
                   </span>
                 </td>
-                <td className="py-3 px-4 font-medium">
-                  {item.moduleName || '-'}
+                <td className="py-3 px-4 font-medium text-black">
+                  <ModuleName item={item} />
                   {item.isSystem === 1 && (
                     <span className="ml-1.5 px-1.5 py-0.5 bg-gray-100 text-gray-400 rounded text-[10px]">{t('admin.ui.modules.system')}</span>
                   )}
@@ -232,21 +256,21 @@ export default function AdminModules() {
                   <div className="flex items-center justify-center gap-2">
                     {item.isSystem !== 1 && (
                       <Link
-                        href={`/admin/content?module=${item.moduleKey}`}
+                        href={contentHref(item.moduleKey)}
                         title={t('admin.ui.modules.contentManage')}
                         className="p-1.5 text-gray-400 hover:text-black hover:bg-gray-100 rounded transition-colors cursor-pointer"
                       >
                         <FileText className="w-4 h-4" />
                       </Link>
                     )}
-                    <button
+                    <button aria-label={buttonLabel('publicComp.edit')}
                       onClick={() => { setEditing(item); setShowForm(true); }}
                       className="p-1.5 text-gray-400 hover:text-black hover:bg-gray-100 rounded transition-colors cursor-pointer"
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
                     {item.isSystem !== 1 && (
-                      <button
+                      <button aria-label={buttonLabel('publicComp.delete')}
                         onClick={() => handleDelete(item)}
                         className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
                       >

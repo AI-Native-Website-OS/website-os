@@ -1,4 +1,6 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
+import { showToast } from '@/lib/toast';
 
 import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
@@ -6,6 +8,8 @@ import { useSearchParams } from 'next/navigation';
 import { adminApi } from '@/lib/adminApi';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus, Pencil, Trash2, Search, Loader2, Image, ArrowLeft, Eye, Database, ChevronLeft, ChevronUp, ChevronDown, GripVertical } from 'lucide-react';
+import Editorial from './Editorial';
+import ContentHistory from './ContentHistory';
 import Modal from '@/components/Modal';
 import BatchToolbar from '@/components/BatchToolbar';
 import RichTextEditor from '@/components/RichTextEditor';
@@ -16,6 +20,7 @@ import BlockTypeEditor from '@/components/BlockTypeEditor';
 import RelatedContentMultiPicker, { type RelatedTarget } from '@/components/RelatedContentMultiPicker';
 import { getImageUrl } from '@/lib/utils';
 import { uploadFile } from '@/lib/api';
+import Pagination from '@/components/Pagination';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { COVER_IMAGE_RULES, BLOCK_IMAGE_RULES, DEFAULT_DOCUMENT_RULES, coverImageRuleHints, documentRuleHints } from '@/lib/uploadRules';
 import { coverScaleOptions, DEFAULT_COVER_SCALE } from '@/lib/utils';
@@ -62,7 +67,7 @@ function mergeRelations(extraData: string | undefined, relations: Record<string,
 // 列表「展示类型」徽标：多组显示组数，否则显示类型标签
 function displayTypeLabel(record?: { extraData?: string } | null, t?: (k: string) => string): string {
   const count = parseContentSections(record?.extraData).length;
-  if (count > 1) return (t ? t('admin.ui.content.groupsCount').replace('{n}', String(count)) : `${count} 组`);
+  if (count > 1) return (t ? t('admin.ui.content.groupsCount').replace('{n}', String(count))  : buttonLabel('admin.ui.content.groupsCount', { n:count }));
   return blockTypeLabel(getRecordSectionType(record));
 }
 
@@ -118,7 +123,9 @@ function AdminContent() {
 
   useEffect(() => {
     adminApi.coreModules.all().then((res: any) => {
-      const found = (res.data || []).find((m: any) => m.moduleKey === moduleKey || (m.path && m.path.replace(/^\/+/, '') === moduleKey));
+      const modules: CoreModule[] = res.data || [];
+      const found = modules.find(m => m.moduleKey === moduleKey)
+        ?? modules.find(m => m.path?.replace(/^\/+/, '') === moduleKey);
       setModuleMeta(found || null);
     }).catch(() => {});
   }, [moduleKey]);
@@ -184,7 +191,7 @@ function AdminContent() {
       await load();
     } catch (err: any) {
       console.error(err);
-      alert(err?.response?.data?.message || err?.message || t('common.saveFail'));
+      showToast(err?.response?.data?.message || err?.message || t('common.saveFail'), 'error');
     } finally {
       setSaving(false);
     }
@@ -251,7 +258,7 @@ function AdminContent() {
       setEditingCat(null);
       await loadCategories();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || t('common.saveFail'));
+      showToast(err?.response?.data?.message || err?.message || t('common.saveFail'), 'error');
     } finally {
       setCatSaving(false);
     }
@@ -264,7 +271,7 @@ function AdminContent() {
       await loadCategories();
       await loadUncategorizedTotal();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || t('admin.ui.content.deleteFail'));
+      showToast(err?.response?.data?.message || err?.message || t('admin.ui.content.deleteFail'), 'error');
     }
   };
 
@@ -350,11 +357,12 @@ function AdminContent() {
   return (
     <div>
       {ConfirmDialog}
+      <Editorial />
 
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           {isNested && view === 'detail' && (
-            <button onClick={backToList} className="p-2 text-gray-400 hover:text-black rounded-lg hover:bg-gray-100 transition-colors">
+            <button aria-label={buttonLabel('publicComp.back')} onClick={backToList} className="p-2 text-gray-400 hover:text-black rounded-lg hover:bg-gray-100 transition-colors">
               <ChevronLeft className="w-5 h-5" />
             </button>
           )}
@@ -445,7 +453,7 @@ function AdminContent() {
           filterCategoryId={filterCategoryId}
           t={t}
           onKeywordChange={setKeyword}
-          onSearch={() => { setPage(1); load(); }}
+          onSearch={() => page === 1 ? load() : setPage(1)}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
           onToggleStatus={toggleStatus}
@@ -606,6 +614,7 @@ function ContentList({ isNested, view, categories, items, loading, selected, key
   itemSorting: boolean;
   onMoveItem: (id: number, targetId: number, position: 'before' | 'after') => void;
 }) {
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [draggingTitle, setDraggingTitle] = useState('');
   const [previewPos, setPreviewPos] = useState({ x: 0, y: 0 });
@@ -718,6 +727,8 @@ function ContentList({ isNested, view, categories, items, loading, selected, key
         <button onClick={onSearch} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.search')}</button>
       </div>
 
+      {historyId !== null && <ContentHistory id={historyId} moduleKey={moduleKey}
+        close={() => setHistoryId(null)} refresh={onSearch} />}
       <Modal open={showForm} onClose={onCloseForm} title={editing ? t('admin.ui.content.editContent') : t('admin.ui.content.addContent')} width="w-[920px]">
         <ContentForm item={editing} moduleKey={moduleKey} saving={saving} onSave={onSave} categoryId={filterCategoryId} categories={categories} nested={isNested} />
       </Modal>
@@ -811,8 +822,9 @@ function ContentList({ isNested, view, categories, items, loading, selected, key
                 <td className="py-3 px-4 text-center">{item.viewCount || 0}</td>
                 <td className="py-3 px-4 text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <button onClick={() => onEdit(item)} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
-                    <button onClick={() => onDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
+                    <button className="p-1 text-xs text-gray-600 hover:text-black" onClick={() => setHistoryId(item.id)}>{t('revisions.versions')}</button>
+                    <button aria-label={buttonLabel('publicComp.edit')} onClick={() => onEdit(item)} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
+                    <button aria-label={buttonLabel('publicComp.delete')} onClick={() => onDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
                   </div>
                 </td>
               </tr>
@@ -834,13 +846,7 @@ function ContentList({ isNested, view, categories, items, loading, selected, key
         </div>
       )}
 
-      {items && items.pages > 1 && (
-        <div className="flex justify-center gap-2 mt-4">
-          {Array.from({ length: items.pages }, (_, i) => (
-            <button key={i} onClick={() => onPageChange(i + 1)} className={`px-3 py-1 rounded text-sm ${page === i + 1 ? 'bg-black text-white' : 'border border-gray-300 hover:bg-gray-50'}`}>{i + 1}</button>
-          ))}
-        </div>
-      )}
+      <Pagination page={page} total={items?.pages ?? 0} busy={loading} onPage={onPageChange} />
     </>
   );
 }
@@ -985,7 +991,7 @@ function ContentForm({ item, moduleKey, saving, onSave, categoryId, categories, 
 
   const handleSubmit = async () => {
     if (form.coverImage && !form.coverScale) {
-      alert(t('admin.ui.content.coverScaleRequired'));
+      showToast(t('admin.ui.content.coverScaleRequired'), 'error');
       return;
     }
     setSubmitting(true);
@@ -1000,7 +1006,7 @@ function ContentForm({ item, moduleKey, saving, onSave, categoryId, categories, 
       });
       if (Object.keys(errs).length > 0) {
         setSectionsErrors(errs);
-        alert(t('admin.ui.content.completeGroups'));
+        showToast(t('admin.ui.content.completeGroups'), 'error');
         return;
       }
 
@@ -1031,7 +1037,7 @@ function ContentForm({ item, moduleKey, saving, onSave, categoryId, categories, 
       onSave(data);
     } catch (err: any) {
       console.error('Save failed:', err);
-      alert(err?.message || t('common.saveFail'));
+      showToast(err?.message || t('common.saveFail'), 'error');
     } finally {
       setSubmitting(false);
     }

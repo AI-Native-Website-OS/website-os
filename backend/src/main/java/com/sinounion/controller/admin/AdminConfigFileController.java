@@ -47,15 +47,15 @@ public class AdminConfigFileController {
         try {
             Path path = resolvePath();
             if (!Files.exists(path)) {
-                return Result.error("配置文件不存在: " + path.toAbsolutePath());
+                return Result.error("配置文件不存在");
             }
             String content = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
             Map<String, String> data = new HashMap<>();
             data.put("content", content);
-            data.put("path", path.toAbsolutePath().toString());
+            data.put("path", path.getFileName().toString());
             return Result.success(data);
         } catch (IOException e) {
-            return Result.error("读取配置文件失败: " + e.getMessage());
+            return Result.error("读取配置文件失败");
         }
     }
 
@@ -72,7 +72,7 @@ public class AdminConfigFileController {
             Files.write(path, content.getBytes(StandardCharsets.UTF_8));
             return Result.success("保存成功，部分修改需要重启服务生效", null);
         } catch (IOException e) {
-            return Result.error("保存配置文件失败: " + e.getMessage());
+            return Result.error("保存配置文件失败");
         }
     }
 }

@@ -26,11 +26,13 @@ interface Point { date: string; pv: number; uv: number; leads: number; downloads
 export default function TrafficChart({
   data,
   range,
+  totalUv,
   onRangeChange,
   loading,
 }: {
   data: Point[];
   range: string;
+  totalUv: number;
   onRangeChange: (r: string) => void;
   loading: boolean;
 }) {
@@ -51,7 +53,6 @@ export default function TrafficChart({
   const isHourly = range === 'today' || range === 'yesterday';
 
   const totalPv = data.reduce((s, d) => s + (d.pv || 0), 0);
-  const totalUv = data.reduce((s, d) => s + (d.uv || 0), 0);
   const avgPv = data.length ? Math.round(totalPv / data.length) : 0;
 
   const summary = isHourly

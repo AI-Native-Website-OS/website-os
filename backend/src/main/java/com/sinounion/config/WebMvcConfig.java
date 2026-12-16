@@ -1,6 +1,7 @@
 package com.sinounion.config;
 
 import com.sinounion.translation.LocaleInterceptor;
+import com.sinounion.security.TrackingGuard;
 import com.sinounion.util.UploadPathResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,8 @@ import javax.annotation.PostConstruct;
 public class WebMvcConfig implements WebMvcConfigurer {
 
     private final LocaleInterceptor localeInterceptor;
+    private final TrackingGuard trackingGuard;
+    private final com.sinounion.service.PaperService papers;
 
     @Value("${upload.path}")
     private String uploadPath;
@@ -33,11 +36,20 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         registry.addResourceHandler("/uploads/**")
-                .addResourceLocations("file:" + absoluteUploadPath + "/");
+                .addResourceLocations("file:" + absoluteUploadPath + "/")
+                .resourceChain(false).addResolver(new org.springframework.web.servlet.resource.PathResourceResolver() {
+                    @Override
+                    protected org.springframework.core.io.Resource getResource(String path,
+                            org.springframework.core.io.Resource location) throws java.io.IOException {
+                        org.springframework.core.io.Resource resource = super.getResource(path, location);
+                        return resource != null && !papers.protectedFile(resource.getFile()) ? resource : null;
+                    }
+                });
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(trackingGuard).addPathPatterns("/stats/page-view", "/stats/behavior", "/stats/page-leave");
         registry.addInterceptor(localeInterceptor).addPathPatterns("/**");
     }
 

@@ -1,9 +1,11 @@
 'use client';
+import { rememberChoice } from '@/lib/homeChoice';
+import { showToast } from '@/lib/toast';
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { User, LoginResponse } from '@/types';
 import api from '@/lib/api';
-import { registerTokenUpdater } from '@/lib/tokenRefresh';
+import { SessionUnavailable, registerTokenUpdater, clearLegacyStorage, setSession, logoutSession, refreshAuthToken, sessionHeaders } from '@/lib/tokenRefresh';
 import { t } from '@/i18n/translate';
 
 interface AuthContextType {
@@ -11,11 +13,13 @@ interface AuthContextType {
   token: string | null;
   permissions: string[];
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
-  loginByCode: (phone: string, code: string) => Promise<void>;
+  restoreFailed: boolean;
+  retrySession: () => void;
+  login: (username: string, password: string, identity?: string | null) => Promise<void>;
+  loginByCode: (phone: string, code: string, identity?: string | null) => Promise<void>;
   sendSmsCode: (phone: string) => Promise<string>;
   register: (data: RegisterData) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<boolean>;
   hasPermission: (code: string) => boolean;
   hasRole: (role: string) => boolean;
   isAdmin: boolean;
@@ -38,45 +42,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retrySession = () => {
+    setLoading(true);
+    setRestoreFailed(false);
+    setAttempt(n => n + 1);
+  };
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('token');
-    const savedUser = localStorage.getItem('user');
-    const savedPermissions = localStorage.getItem('permissions');
-
-    if (savedToken && savedUser) {
-      setToken(savedToken);
-      setUser(JSON.parse(savedUser));
-      setPermissions(savedPermissions ? JSON.parse(savedPermissions) : []);
-    }
-    setLoading(false);
-  }, []);
-
-  // 静默刷新成功后同步 React 状态（tokenRefresh 模块刷新完会回调这里）
-  useEffect(() => {
-    registerTokenUpdater((newToken) => {
-      setToken(newToken);
+    let active = true;
+    clearLegacyStorage();
+    registerTokenUpdater((session: LoginResponse | null) => {
+      setRestoreFailed(false);
+      setToken(session?.token ?? null);
+      setUser(session?.user ?? null);
+      setPermissions(session?.permissions ?? []);
     });
-  }, []);
+    refreshAuthToken(true).catch(error => {
+      if (active && error instanceof SessionUnavailable) setRestoreFailed(true);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => {
+      active = false;
+      registerTokenUpdater(null);
+    };
+  }, [attempt]);
 
-  const applyLogin = useCallback((data: LoginResponse) => {
-    setToken(data.token);
-    setUser(data.user);
-    setPermissions(data.permissions || []);
-    localStorage.setItem('token', data.token);
-    if (data.refreshToken) localStorage.setItem('refreshToken', data.refreshToken);
-    localStorage.setItem('user', JSON.stringify(data.user));
-    localStorage.setItem('permissions', JSON.stringify(data.permissions || []));
-    document.cookie = `token=${data.token}; path=/; max-age=${7 * 24 * 60 * 60}; SameSite=Lax`;
-  }, []);
-
-  const login = useCallback(async (username: string, password: string) => {
-    const res: any = await api.post('/auth/login', { username, password });
+  const login = useCallback(async (username: string, password: string, identity?: string | null) => {
+    const res: any = await api.post('/auth/login', { username, password }, { headers: sessionHeaders });
     if (res.code !== 200) {
       throw new Error(res.message || t('libUi.auth.loginFailed'));
     }
-    applyLogin(res.data);
-  }, [applyLogin]);
+    rememberChoice(res.data.user?.id, identity);
+    setSession(res.data);
+  }, []);
 
   const register = useCallback(async (registerData: RegisterData) => {
     const res: any = await api.post('/auth/register', registerData);
@@ -93,23 +92,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return res.data as string;
   }, []);
 
-  const loginByCode = useCallback(async (phone: string, code: string) => {
-    const res: any = await api.post('/auth/login-by-code', { phone, code });
+  const loginByCode = useCallback(async (phone: string, code: string, identity?: string | null) => {
+    const res: any = await api.post('/auth/login-by-code', { phone, code }, { headers: sessionHeaders });
     if (res.code !== 200) {
       throw new Error(res.message || t('libUi.auth.loginFailed'));
     }
-    applyLogin(res.data);
-  }, [applyLogin]);
+    rememberChoice(res.data.user?.id, identity);
+    setSession(res.data);
+  }, []);
 
-  const logout = useCallback(() => {
-    setToken(null);
-    setUser(null);
-    setPermissions([]);
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
-    localStorage.removeItem('permissions');
-    document.cookie = 'token=; path=/; max-age=0; SameSite=Lax';
+  const logout = useCallback(async () => {
+    try {
+      await logoutSession();
+      return true;
+    } catch {
+      showToast(t('libUi.auth.logoutFailed'), 'error');
+      return false;
+    }
   }, []);
 
   const hasPermission = useCallback((code: string) => {
@@ -123,7 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isAdmin = user?.userType === 'INTERNAL';
 
   return (
-    <AuthContext.Provider value={{ user, token, permissions, loading, login, loginByCode, sendSmsCode, register, logout, hasPermission, hasRole, isAdmin }}>
+    <AuthContext.Provider value={{ user, token, permissions, loading, restoreFailed, retrySession, login, loginByCode, sendSmsCode, register, logout, hasPermission, hasRole, isAdmin }}>
       {children}
     </AuthContext.Provider>
   );

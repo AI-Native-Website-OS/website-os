@@ -1,4 +1,5 @@
 'use client';
+import { showToast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { aiService } from '@/lib/aiService';
@@ -10,10 +11,11 @@ export default function AdminAiSuggestions() {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    aiService.promptConfig.get().then((res: any) => {
+    aiService.promptConfig.admin().then((res) => {
       setValue((res.suggestions || []).join('，'));
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch(() => setFailed(true)).finally(() => setLoading(false));
   }, []);
 
   const saveConfig = async () => {
@@ -21,15 +23,14 @@ export default function AdminAiSuggestions() {
     try {
       const items = value.split(/[,，]/).map(s => s.trim()).filter(Boolean);
       await aiService.promptConfig.save({
-        system_prompt: '',
         suggestions: items,
-        banned_words: [],
       });
-      alert(t('common.saveSuccess'));
-    } catch (err) { console.error(err); }
+      showToast(t('common.saveSuccess'), 'success');
+    } catch { showToast(t('common.saveFail'), 'error'); }
     finally { setSaving(false); }
   };
 
+  if (failed) return <div role="alert">{t('admin.ui.prompts.readError')} <button onClick={() => location.reload()}>{t('publicComp.retry')}</button></div>;
   if (loading) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-black"></div></div>;
 
   return (

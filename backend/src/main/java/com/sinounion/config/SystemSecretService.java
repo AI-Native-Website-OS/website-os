@@ -42,26 +42,10 @@ public class SystemSecretService {
 
     @PostConstruct
     public void init() {
-        ensureTable();
         jwtSecret = getOrCreate(JWT_SECRET, () -> randomBase64(64), "JWT 签名密钥（启动自动生成）");
         internalToken = getOrCreate(AI_INTERNAL_TOKEN, () -> randomBase64(48), "后端→AI 服务内部调用令牌（启动自动生成）");
         initAesKey();
         log.info("引导密钥已就绪（来源：system_secrets 表）");
-    }
-
-    private void ensureTable() {
-        try {
-            jdbcTemplate.execute(
-                "CREATE TABLE IF NOT EXISTS system_secrets ("
-                    + "id BIGSERIAL PRIMARY KEY,"
-                    + "secret_key VARCHAR(64) NOT NULL UNIQUE,"
-                    + "secret_value TEXT NOT NULL,"
-                    + "description VARCHAR(255),"
-                    + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
-                    + "updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
-        } catch (Exception e) {
-            throw new IllegalStateException("初始化 system_secrets 表失败", e);
-        }
     }
 
     private String getOrCreate(String key, java.util.function.Supplier<String> generator, String description) {

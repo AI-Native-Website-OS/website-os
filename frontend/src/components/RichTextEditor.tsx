@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { Bold, Italic, List, ListOrdered, Heading1, Heading2, Quote, Undo } from 'lucide-react';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -19,15 +20,16 @@ export default function RichTextEditor({ value, onChange, placeholder, minHeight
   // 仅当外部 value 与当前 DOM 不一致时才同步，避免每次键入后重置光标位置
   useEffect(() => {
     const el = editorRef.current;
-    if (el && el.innerHTML !== value) {
-      el.innerHTML = value;
+    const safe = sanitizeHtml(value);
+    if (el && el.innerHTML !== safe) {
+      el.innerHTML = safe;
     }
   }, [value]);
 
   const exec = useCallback((cmd: string, val?: string) => {
     document.execCommand(cmd, false, val);
     if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
+      onChange(sanitizeHtml(editorRef.current.innerHTML));
     }
     editorRef.current?.focus();
   }, [onChange]);
@@ -40,7 +42,7 @@ export default function RichTextEditor({ value, onChange, placeholder, minHeight
 
   const handleInput = useCallback(() => {
     if (editorRef.current) {
-      onChange(editorRef.current.innerHTML);
+      onChange(sanitizeHtml(editorRef.current.innerHTML));
     }
   }, [onChange]);
 
@@ -86,6 +88,7 @@ export default function RichTextEditor({ value, onChange, placeholder, minHeight
           onBlur={() => setIsFocused(false)}
           onInput={handleInput}
           onKeyDown={handleKeyDown}
+          onDrop={event => event.preventDefault()}
           onPaste={handlePaste}
           className="px-4 py-3 text-sm leading-relaxed min-h-[200px] focus:outline-none cursor-text"
           style={{ minHeight }}

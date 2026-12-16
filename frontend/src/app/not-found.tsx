@@ -11,7 +11,7 @@ export default function NotFound() {
           <Link href="/" className="btn-primary">
             {t('publicHome.backHome')}
           </Link>
-          <Link href="/about" className="btn-outline">
+          <Link href="/about/#contact" className="btn-outline">
             {t('publicHome.contactUs')}
           </Link>
         </div>

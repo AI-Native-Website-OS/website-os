@@ -4,6 +4,16 @@ const path = require('path');
 
 const cmd = process.argv[2];
 
+// Keep the interactive documentation available on installations without public Internet.
+if (cmd === 'dev' || cmd === 'build') {
+  const source = path.dirname(require.resolve('swagger-ui-dist/package.json'));
+  const vendor = path.resolve(__dirname, '../public/vendor/swagger-ui');
+  fs.mkdirSync(vendor, { recursive: true });
+  for (const file of ['swagger-ui-bundle.js', 'swagger-ui.css', 'LICENSE', 'swagger-ui-bundle.js.LICENSE.txt']) {
+    fs.copyFileSync(path.join(source, file), path.join(vendor, file));
+  }
+}
+
 // 依次尝试可能的路径：项目根目录 → Docker 路径
 const candidates = [
   path.resolve(__dirname, '../../.env'),

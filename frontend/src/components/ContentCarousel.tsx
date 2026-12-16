@@ -34,6 +34,7 @@ function fetchModule(moduleKey: string, type: 'product' | 'solution' | 'case' | 
 export default function ContentCarousel() {
   const { t } = useI18n();
   const [items, setItems] = useState<CarouselItem[]>([]);
+  const [paused, setPaused] = useState(false);
   const [current, setCurrent] = useState(0);
 
   useEffect(() => {
@@ -49,12 +50,12 @@ export default function ContentCarousel() {
   }, []);
 
   useEffect(() => {
-    if (items.length <= 1) return;
+    if (paused || items.length <= 1 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = setInterval(() => {
       setCurrent(prev => (prev + 1) % items.length);
     }, INTERVAL);
     return () => clearInterval(timer);
-  }, [items.length]);
+  }, [items.length, paused]);
 
   const goTo = useCallback((i: number) => setCurrent(i), []);
 
@@ -63,7 +64,15 @@ export default function ContentCarousel() {
   const item = items[current];
 
   return (
-    <div className="relative w-full max-w-3xl mx-auto mt-4">
+    <div className="relative w-full max-w-3xl mx-auto mt-4" role="region" aria-label={t('publicComp.carousel')}
+      onFocus={() => setPaused(true)} onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false);
+      }}
+      onKeyDown={event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        goTo((current + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length);
+      }}>
       <div className="relative overflow-hidden rounded-xl bg-white/80 backdrop-blur-sm border border-gray-200/60 shadow-sm">
         <Link href={item.href} className="flex items-stretch min-h-[80px] group">
           {item.coverImage && (
@@ -97,7 +106,7 @@ export default function ContentCarousel() {
       {items.length > 1 && (
         <div className="flex justify-center gap-1.5 mt-2">
           {items.map((_, i) => (
-            <button key={i} onClick={() => goTo(i)}
+            <button key={i} aria-label={t('publicComp.slidePosition', { current: i + 1, total: items.length })} aria-current={i === current} onClick={() => goTo(i)}
               className={`w-1.5 h-1.5 rounded-full transition-all cursor-pointer ${
                 i === current ? 'bg-black w-3' : 'bg-gray-300 hover:bg-gray-400'
               }`} />

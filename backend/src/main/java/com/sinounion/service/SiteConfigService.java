@@ -33,7 +33,7 @@ public class SiteConfigService {
         defaults.put("copyright", "示例科技有限公司 版权所有");
         defaults.put("companyName", "示例科技有限公司");
         defaults.put("contactPhone", "010-00000000");
-        defaults.put("contactEmail", "demo@example.com");
+        defaults.put("contactEmail", "");
         defaults.put("icpNumber", "ICP备案号待配置");
         defaults.put("icpUrl", "https://beian.miit.gov.cn/#/Integrated/recordQuery");
         defaults.put("url", "");
@@ -55,6 +55,34 @@ public class SiteConfigService {
         Map<String, Object> config = defaultConfig();
         config.putAll(getDbConfig());
         return config;
+    }
+
+    /** Limit the anonymous response to public brand fields, including legacy link settings. */
+    public Map<String, Object> getPublicConfig() {
+        Map<String, Object> config = getSiteConfig();
+        Map<String, Object> visible = defaultConfig();
+        visible.replaceAll((key, fallback) -> {
+            Object value = config.get(key);
+            return fallback.getClass().isInstance(value) ? value : fallback;
+        });
+        if ("demo@example.com".equals(visible.get("contactEmail"))) {
+            visible.put("contactEmail", "");
+        }
+        Object links = config.get("openLinks");
+        if (links instanceof java.util.List) {
+            java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
+            for (Object row : (java.util.List<?>) links) {
+                if (!(row instanceof Map)) continue;
+                Map<String, Object> link = new LinkedHashMap<>();
+                for (String key : new String[]{"label", "url", "icon", "enabled"}) {
+                    Object value = ((Map<?, ?>) row).get(key);
+                    if (value instanceof String || value instanceof Boolean) link.put(key, value);
+                }
+                rows.add(link);
+            }
+            visible.put("openLinks", rows);
+        }
+        return visible;
     }
 
     /** 仅读取 DB 中 site_brand 已配置的键值（不含默认值）；未配置或解析失败返回空。 */
@@ -109,7 +137,8 @@ public class SiteConfigService {
     }
 
     public String getContactEmail() {
-        return getString("contactEmail", "");
+        String email = getDbString("contactEmail");
+        return "demo@example.com".equalsIgnoreCase(email) ? "" : email;
     }
 
     private String getString(String key, String fallback) {

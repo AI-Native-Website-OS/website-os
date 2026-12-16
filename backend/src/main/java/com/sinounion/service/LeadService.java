@@ -15,6 +15,7 @@ public interface LeadService {
     Lead getLeadById(Long id);
     Lead getLeadByPhoneAndSource(String phone, String source);
     Lead getLeadByEmailAndSource(String email, String source);
+    String lockPublishedTitle(Long id);
     Lead getLeadBySourcePageUnhandled(String sourcePage, String ip, String phone, String email);
     Page<Lead> getLeads(int page, int size, String status, String keyword, String sortBy, String sortOrder,
                         String startDate, String endDate, String name, String company, String phone,

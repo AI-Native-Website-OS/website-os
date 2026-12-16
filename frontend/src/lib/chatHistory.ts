@@ -1,3 +1,4 @@
+import { browserId } from './quotaState';
 import { secureRandomString } from '@/lib/utils';
 import { t } from '@/i18n/translate';
 
@@ -9,21 +10,14 @@ export function generateSessionId(): string {
   return 'session_' + Date.now() + '_' + secureRandomString(9);
 }
 
+const sessionId = browserId(SESSION_STORAGE_KEY, generateSessionId);
+
 export function getOrCreateSessionId(): string {
-  if (typeof window === 'undefined') return '';
-  const existing = localStorage.getItem(SESSION_STORAGE_KEY);
-  if (existing) return existing;
-  const sid = generateSessionId();
-  localStorage.setItem(SESSION_STORAGE_KEY, sid);
-  return sid;
+  return sessionId();
 }
 
 export function createNewSessionId(): string {
-  const sid = generateSessionId();
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(SESSION_STORAGE_KEY, sid);
-  }
-  return sid;
+  return sessionId(true);
 }
 
 export function trimMessages<T>(messages: T[]): T[] {
@@ -40,6 +34,8 @@ export interface RestoredFile {
   name: string;
 }
 
+export interface Decision { rule: string; result: string; sources: string[] }
+
 export interface HistoryMessage {
   role: string;
   content: unknown;
@@ -49,9 +45,18 @@ export interface HistoryMessage {
   display_content?: string;
   error?: unknown;
   timestamp?: number;
+  decision?: Decision;
+  processing_status?: string;
+  question_id?: number;
+  id?: number;
 }
 
 export interface RestoredMessage {
+  timestamp?: number;
+  decision?: Decision;
+  processing_status?: string;
+  question_id?: number;
+  id?: number;
   role: 'user' | 'assistant';
   content: string;
   reasoning?: string;
@@ -95,6 +100,11 @@ export function mapHistoryToMessages(history: HistoryMessage[]): RestoredMessage
       : (typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
     const error = normalizeError(m.error);
     return {
+      decision: m.decision,
+      timestamp: m.timestamp,
+      processing_status: m.processing_status,
+      id: m.id,
+      question_id: m.question_id,
       role: m.role === 'user' ? 'user' : 'assistant',
       content,
       ...(typeof m.reasoning === 'string' ? { reasoning: m.reasoning } : {}),

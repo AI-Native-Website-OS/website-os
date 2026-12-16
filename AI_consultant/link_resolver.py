@@ -13,6 +13,7 @@ otherwise constructs the detail URL from the content tables, mirroring the
 frontend `moduleConfig.ts` URL patterns.
 """
 
+from fallback_log import warn_fallback
 import time
 import logging
 from typing import Optional, List, Dict, Any, Tuple
@@ -61,8 +62,8 @@ def to_relative_url(url: str) -> str:
         parts = urlsplit(url.strip())
         if parts.scheme or parts.netloc:
             return urlunsplit(("", "", parts.path or "/", parts.query, parts.fragment))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        warn_fallback("link.parse", fallback_error)
     return url
 
 

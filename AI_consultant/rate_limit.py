@@ -3,21 +3,19 @@
 限流参数（登录用户每分钟请求数 / 游客每日免费次数）从 system_configs
 表读取（管理后台「系统配置」页维护），未配置时回退环境变量，再回退默认值。
 
-计数存储优先 Redis（跨 uvicorn 多 worker 共享），Redis 不可用时降级为
-进程内内存计数（尽力而为）。
+游客计数依赖 Redis 原子预占，缓存故障时暂停游客请求，避免多进程重复放行。
 """
 
 import logging
 import os
-import threading
 import time
 import uuid
-from datetime import datetime, timedelta
 from typing import Dict, Optional, Tuple
 
 from sqlalchemy import select
 
 from db import get_db, get_redis
+from guest_quota import GuestQuota
 from models import SystemConfig
 
 logger = logging.getLogger(__name__)
@@ -42,11 +40,6 @@ class RateLimiter:
         self._limits_cache_time: float = 0.0
         self._limits_cache_ttl: float = 30.0
 
-        self._mem_lock = threading.Lock()
-        # 内存回退状态
-        self._mem_user: Dict[str, list] = {}
-        self._mem_guest: Dict[str, int] = {}
-        self._mem_guest_day: Dict[str, str] = {}
 
     # ── 限流参数读取 ─────────────────────────────────────────────
     @staticmethod
@@ -108,96 +101,49 @@ class RateLimiter:
         self._limits_cache = None
 
     # ── 登录用户：滑动窗口限流 ──────────────────────────────────
-    def check_user(self, username: str) -> Tuple[bool, int]:
-        """返回 (是否允许, 剩余可用次数)。滑动窗口 window 秒内最多 user_limit 次。"""
-        limits = self.get_limits()
-        limit = limits["user_limit"]
-        window = DEFAULT_USER_RATE_WINDOW
-        now = time.time()
+    def account_window(self, account_id, consume=False):
+        cache = get_redis()
+        if cache is None:
+            raise RuntimeError("Quota store unavailable")
+        limit = self.get_limits()["user_limit"]
+        accepted, remaining, seconds = cache.eval("""
+            local clock = redis.call('TIME')
+            local now = tonumber(clock[1])*1000 + math.floor(tonumber(clock[2])/1000)
+            local window = tonumber(ARGV[1])*1000
+            redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',now-window)
+            local count = redis.call('ZCARD',KEYS[1])
+            local allowed = count < tonumber(ARGV[2])
+            if allowed and ARGV[3] ~= '' then
+                redis.call('ZADD',KEYS[1],now,ARGV[3])
+                redis.call('EXPIRE',KEYS[1],ARGV[1])
+                count = count + 1
+            end
+            local oldest = redis.call('ZRANGE',KEYS[1],0,0,'WITHSCORES')
+            local wait = oldest[2] and math.ceil((tonumber(oldest[2])+window-now)/1000) or 0
+            return {allowed and 1 or 0, math.max(0,tonumber(ARGV[2])-count),wait}
+        """, 1, "ai:quota:user:" + str(account_id), DEFAULT_USER_RATE_WINDOW, limit,
+            uuid.uuid4().hex if consume else "")
+        return bool(accepted), remaining, seconds
 
-        r = get_redis()
-        if r is not None:
-            key = f"ai:rl:user:{username}"
-            try:
-                with r.pipeline() as pipe:
-                    pipe.zremrangebyscore(key, 0, now - window)
-                    pipe.zcard(key)
-                    results = pipe.execute()
-                count = int(results[1])
-                if count >= limit:
-                    return False, 0
-                with r.pipeline() as pipe:
-                    pipe.zadd(key, {f"{now}:{uuid.uuid4()}": now})
-                    pipe.expire(key, window + 60)
-                    pipe.execute()
-                return True, max(0, limit - count - 1)
-            except Exception as e:
-                logger.warning("Redis 限流检查失败，降级内存: %s", e)
+    def check_user(self, account_id) -> Tuple[bool, int]:
+        allowed, remaining, _ = self.account_window(account_id, consume=True)
+        return allowed, remaining
 
-        with self._mem_lock:
-            ts_list = [t for t in self._mem_user.get(username, []) if t > now - window]
-            if len(ts_list) >= limit:
-                self._mem_user[username] = ts_list
-                return False, 0
-            ts_list.append(now)
-            self._mem_user[username] = ts_list
-            return True, max(0, limit - len(ts_list))
+    @staticmethod
+    def guest_quota():
+        cache = get_redis()
+        if cache is None:
+            raise RuntimeError("Quota store unavailable")
+        return GuestQuota(cache)
 
-    # ── 游客：每日次数限流 ──────────────────────────────────────
-    def check_guest(self, visitor_id: str) -> Tuple[bool, int]:
-        """返回 (是否允许, 剩余可用次数)。每日最多 guest_limit 次，当日午夜清零。"""
-        limits = self.get_limits()
-        limit = limits["guest_limit"]
-        day = datetime.now().strftime("%Y%m%d")
-        key = f"ai:rl:guest:{visitor_id}:{day}"
+    def reserve_guest(self, visitor, address):
+        return self.guest_quota().reserve(visitor, address, self.get_limits()["guest_limit"])
 
-        r = get_redis()
-        if r is not None:
-            try:
-                count = r.incr(key)
-                if count == 1:
-                    now = datetime.now()
-                    midnight = (now + timedelta(days=1)).replace(
-                        hour=0, minute=0, second=0, microsecond=0
-                    )
-                    ttl = int((midnight - now).total_seconds()) + 60
-                    r.expire(key, ttl)
-                if count > limit:
-                    return False, 0
-                return True, max(0, limit - count)
-            except Exception as e:
-                logger.warning("Redis 游客限流检查失败，降级内存: %s", e)
-
-        with self._mem_lock:
-            if self._mem_guest_day.get(visitor_id) != day:
-                self._mem_guest[visitor_id] = 0
-                self._mem_guest_day[visitor_id] = day
-            count = self._mem_guest.get(visitor_id, 0) + 1
-            self._mem_guest[visitor_id] = count
-            if count > limit:
-                return False, 0
-            return True, max(0, limit - count)
-
-    def refund_guest(self, visitor_id: str):
-        """回退一次游客计数：仅在本次请求未成功产生回复时调用，
-        保证「一问一答」只计一次，失败的轮次不占用免费次数。"""
-        day = datetime.now().strftime("%Y%m%d")
-        key = f"ai:rl:guest:{visitor_id}:{day}"
-
-        r = get_redis()
-        if r is not None:
-            try:
-                if r.exists(key):
-                    r.decr(key)
-                return
-            except Exception as e:
-                logger.warning("Redis 游客计数回退失败，降级内存: %s", e)
-
-        with self._mem_lock:
-            if self._mem_guest_day.get(visitor_id) == day:
-                c = self._mem_guest.get(visitor_id, 0)
-                if c > 0:
-                    self._mem_guest[visitor_id] = c - 1
+    def refund_guest(self, ticket):
+        try:
+            self.guest_quota().refund(ticket)
+        except Exception:
+            logger.warning("Guest reservation refund unavailable")
 
 
 _limiter: Optional[RateLimiter] = None

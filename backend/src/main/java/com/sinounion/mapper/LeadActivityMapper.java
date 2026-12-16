@@ -12,7 +12,7 @@ import java.util.List;
 @Mapper
 public interface LeadActivityMapper extends BaseMapper<LeadActivity> {
 
-    @Select("SELECT * FROM lead_activities WHERE lead_id = #{leadId} ORDER BY created_at DESC")
+    @Select("SELECT * FROM lead_activities WHERE lead_id = #{leadId} ORDER BY created_at DESC, id DESC")
     List<LeadActivity> findByLeadId(Long leadId);
 
     @Update({

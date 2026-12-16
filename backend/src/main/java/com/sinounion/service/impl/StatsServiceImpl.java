@@ -1,10 +1,16 @@
 package com.sinounion.service.impl;
 
 import com.sinounion.entity.*;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.sinounion.common.BusinessException;
 import com.sinounion.mapper.*;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.sinounion.service.StatsService;
+import com.sinounion.service.ReportWindow;
+import com.sinounion.security.LeadAccess;
 import com.sinounion.vo.DashboardStatsVO;
+import com.sinounion.common.PageResult;
+import com.sinounion.vo.VisitVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -20,18 +26,44 @@ public class StatsServiceImpl implements StatsService {
     private final PageViewMapper pageViewMapper;
     private final UserBehaviorMapper behaviorMapper;
     private final LeadMapper leadMapper;
+    private final LeadAccess access;
     private final ContentItemMapper contentItemMapper;
     private final ContactSubmissionMapper contactSubmissionMapper;
     private final UserMapper userMapper;
     private final AiChatMapper aiChatMapper;
     private final ActivityTrendMapper activityTrendMapper;
 
+    private void requireInternal(String username) {
+        User user = userMapper.findByUsername(username);
+        if (user == null || !"INTERNAL".equals(user.getUserType()) || !Integer.valueOf(1).equals(user.getStatus())) {
+            throw new BusinessException(403, "无权查看访问统计");
+        }
+    }
+
+    @Override
+    public PageResult<VisitVO> visits(String username, int page, int size, String range) {
+        requireInternal(username);
+        if (page < 1 || size < 1 || size > 100) throw new BusinessException(400, "分页参数无效");
+        LambdaQueryWrapper<PageView> query = new LambdaQueryWrapper<PageView>()
+                        .select(PageView::getId, PageView::getPageUrl, PageView::getReferer, PageView::getVisitTime,
+                                PageView::getUserId, PageView::getDuration, PageView::getIpAddress,
+                                PageView::getCountry, PageView::getProvince, PageView::getCity)
+                        .orderByDesc(PageView::getVisitTime, PageView::getId);
+        if (range != null) {
+            ReportWindow window = ReportWindow.of(range);
+            query.ge(PageView::getVisitTime, window.getStart()).lt(PageView::getVisitTime, window.getEnd());
+        }
+        Page<PageView> rows = pageViewMapper.selectPage(new Page<>(page, size), query);
+        return new PageResult<>(rows.getTotal(), rows.getPages(), rows.getCurrent(), rows.getSize(),
+                rows.getRecords().stream().map(VisitVO::new).collect(Collectors.toList()));
+    }
+
     @Override
     public DashboardStatsVO getDashboardStats() {
         DashboardStatsVO vo = new DashboardStatsVO();
         vo.setTodayViews(pageViewMapper.countTodayViews());
         vo.setTodayUniqueVisitors(pageViewMapper.countTodayUniqueVisitors());
-        vo.setTodayLeads(leadMapper.countTodayLeads());
+        vo.setTodayLeads(leadMapper.countTodayLeads(access.statsOwner()));
         long total = contentItemMapper.selectCount(new LambdaQueryWrapper<ContentItem>()
                 .in(ContentItem::getModuleKey, "products", "solutions", "cases", "resources"));
         vo.setTotalResources(total);
@@ -39,15 +71,15 @@ public class StatsServiceImpl implements StatsService {
         enrichWithPageTitle(topPages);
         vo.setTopPages(mergeByPageTitle(topPages));
 
-        vo.setTodayAiChats(safeAiChat(aiChatMapper::countTodayUserMessages));
+        vo.setTodayAiChats(nullSafe(aiChatMapper.countTodayUserMessages()));
         vo.setTodayFormSubmits(contactSubmissionMapper.countTodaySubmissions());
         vo.setTodayDownloads(nullSafe(behaviorMapper.countBehaviorToday("download")));
 
         vo.setYesterdayViews(pageViewMapper.countYesterdayViews());
         vo.setYesterdayUniqueVisitors(pageViewMapper.countYesterdayUniqueVisitors());
-        vo.setYesterdayLeads(leadMapper.countYesterdayLeads());
+        vo.setYesterdayLeads(leadMapper.countYesterdayLeads(access.statsOwner()));
         vo.setYesterdayFormSubmits(contactSubmissionMapper.countYesterdaySubmissions());
-        vo.setYesterdayAiChats(safeAiChat(aiChatMapper::countYesterdayUserMessages));
+        vo.setYesterdayAiChats(nullSafe(aiChatMapper.countYesterdayUserMessages()));
         vo.setYesterdayDownloads(nullSafe(behaviorMapper.countBehaviorYesterday("download")));
 
         return vo;
@@ -55,17 +87,6 @@ public class StatsServiceImpl implements StatsService {
 
     private static int nullSafe(Integer v) {
         return v == null ? 0 : v;
-    }
-
-    /**
-     * AI 会话表由 Python 服务管理，可能尚未初始化，查询失败时降级为 0，不影响仪表盘。
-     */
-    private static int safeAiChat(java.util.function.Supplier<Integer> query) {
-        try {
-            return nullSafe(query.get());
-        } catch (Exception e) {
-            return 0;
-        }
     }
 
     @Override
@@ -84,7 +105,7 @@ public class StatsServiceImpl implements StatsService {
      */
     private List<Map<String, Object>> fillDailyTrend(List<Map<String, Object>> rows, int days) {
         Map<String, long[]> buckets = new LinkedHashMap<>();
-        LocalDate since = LocalDate.now().minusDays(days - 1);
+        LocalDate since = LocalDate.now(ReportWindow.ZONE).minusDays(days - 1);
         for (int i = 0; i < days; i++) buckets.put(since.plusDays(i).toString(), new long[2]);
         for (Map<String, Object> r : rows) {
             Object d = r.get("date");
@@ -113,45 +134,37 @@ public class StatsServiceImpl implements StatsService {
         List<Map<String, Object>> result = new ArrayList<>();
 
         if (hourly) {
-            LocalDate day = "yesterday".equals(range) ? LocalDate.now().minusDays(1) : LocalDate.now();
+            LocalDate day = "yesterday".equals(range) ? LocalDate.now(ReportWindow.ZONE).minusDays(1) : LocalDate.now(ReportWindow.ZONE);
             long[][] buckets = new long[24][3];
-            applyHourly(buckets, () -> activityTrendMapper.hourlyLeads(day), 0);
-            applyHourly(buckets, () -> activityTrendMapper.hourlyDownloads(day), 1);
-            applyHourly(buckets, () -> activityTrendMapper.hourlyAiChats(day), 2);
+            applyHourly(buckets, activityTrendMapper.hourlyLeads(day, access.statsOwner()), 0);
+            applyHourly(buckets, activityTrendMapper.hourlyDownloads(day), 1);
+            applyHourly(buckets, activityTrendMapper.hourlyAiChats(day), 2);
             for (int h = 0; h < 24; h++) result.add(item(String.valueOf(h), buckets[h]));
         } else {
             int days = "30d".equals(range) ? 30 : 7;
-            LocalDate since = LocalDate.now().minusDays(days - 1);
+            LocalDate since = LocalDate.now(ReportWindow.ZONE).minusDays(days - 1);
             Map<String, long[]> buckets = new LinkedHashMap<>();
             for (int i = 0; i < days; i++) buckets.put(since.plusDays(i).toString(), new long[3]);
-            applyDaily(buckets, () -> activityTrendMapper.dailyLeads(since), 0);
-            applyDaily(buckets, () -> activityTrendMapper.dailyDownloads(since), 1);
-            applyDaily(buckets, () -> activityTrendMapper.dailyAiChats(since), 2);
+            applyDaily(buckets, activityTrendMapper.dailyLeads(since, access.statsOwner()), 0);
+            applyDaily(buckets, activityTrendMapper.dailyDownloads(since), 1);
+            applyDaily(buckets, activityTrendMapper.dailyAiChats(since), 2);
             for (Map.Entry<String, long[]> e : buckets.entrySet()) result.add(item(e.getKey(), e.getValue()));
         }
         return result;
     }
 
-    private void applyHourly(long[][] buckets, java.util.concurrent.Callable<List<Map<String, Object>>> query, int idx) {
-        try {
-            for (Map<String, Object> r : query.call()) {
-                int h = (int) toLong(r.get("h"));
-                if (h >= 0 && h < 24) buckets[h][idx] += toLong(r.get("c"));
-            }
-        } catch (Exception ignored) {
-            // 数据源表可能未初始化，降级为 0
+    private void applyHourly(long[][] buckets, List<Map<String, Object>> rows, int idx) {
+        for (Map<String, Object> r : rows) {
+            int h = (int) toLong(r.get("h"));
+            if (h >= 0 && h < 24) buckets[h][idx] += toLong(r.get("c"));
         }
     }
 
-    private void applyDaily(Map<String, long[]> buckets, java.util.concurrent.Callable<List<Map<String, Object>>> query, int idx) {
-        try {
-            for (Map<String, Object> r : query.call()) {
-                Object d = r.get("d");
-                long[] arr = d == null ? null : buckets.get(d.toString());
-                if (arr != null) arr[idx] += toLong(r.get("c"));
-            }
-        } catch (Exception ignored) {
-            // 数据源表可能未初始化，降级为 0
+    private void applyDaily(Map<String, long[]> buckets, List<Map<String, Object>> rows, int idx) {
+        for (Map<String, Object> r : rows) {
+            Object d = r.get("d");
+            long[] arr = d == null ? null : buckets.get(d.toString());
+            if (arr != null) arr[idx] += toLong(r.get("c"));
         }
     }
 
@@ -175,46 +188,76 @@ public class StatsServiceImpl implements StatsService {
     }
 
     @Override
-    public List<Map<String, Object>> getGeoDistribution(String scope, String source) {
-        boolean byProvince = !"world".equalsIgnoreCase(scope);
-        boolean withVisits = !"lead".equalsIgnoreCase(source);
-        boolean withLeads = !"visit".equalsIgnoreCase(source);
+    public List<Map<String, Object>> getGeoDistribution(String scope, String source, String range, String username) {
+        requireInternal(username);
+        ReportWindow window = ReportWindow.of(range);
+        boolean china = "china".equals(scope);
+        if (!china && !"world".equals(scope)) throw new BusinessException(400, "无效的地域范围");
+        if ("visit".equals(source)) return china ? pageViewMapper.geoDistributionByProvince(window)
+                : pageViewMapper.geoDistributionByCountry(window);
+        if ("lead".equals(source)) return china ? leadMapper.geoDistributionByProvince(window, access.owner())
+                : leadMapper.geoDistributionByCountry(window, access.owner());
+        throw new BusinessException(400, "请选择访问或线索");
+    }
 
-        List<Map<String, Object>> visits = withVisits
-                ? (byProvince ? pageViewMapper.geoDistributionByProvince() : pageViewMapper.geoDistributionByCountry())
-                : new ArrayList<>();
-        List<Map<String, Object>> leads = withLeads
-                ? (byProvince ? leadMapper.geoDistributionByProvince() : leadMapper.geoDistributionByCountry())
-                : new ArrayList<>();
+    @Override
+    public long uniqueVisitors(String range, String username) {
+        requireInternal(username);
+        return pageViewMapper.uniqueVisitors(ReportWindow.of(range));
+    }
 
-        if (withVisits && !withLeads) return normalizeGeo(visits);
-        if (withLeads && !withVisits) return normalizeGeo(leads);
-
-        Map<String, Long> merged = new LinkedHashMap<>();
-        for (Map<String, Object> m : visits) merged.merge(String.valueOf(m.get("name")), toLong(m.get("value")), Long::sum);
-        for (Map<String, Object> m : leads) merged.merge(String.valueOf(m.get("name")), toLong(m.get("value")), Long::sum);
-
-        List<Map<String, Object>> result = new ArrayList<>();
-        merged.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
-                .forEach(e -> {
-                    Map<String, Object> item = new HashMap<>();
-                    item.put("name", e.getKey());
-                    item.put("value", e.getValue());
-                    result.add(item);
-                });
+    @Override
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> analytics(String range, String username) {
+        requireInternal(username);
+        ReportWindow window = ReportWindow.of(range);
+        Long owner = access.statsOwner();
+        boolean canRead = !Long.valueOf(0L).equals(owner);
+        Map<String, Object> result = activityTrendMapper.downloads(window);
+        result.put("questions", activityTrendMapper.questions(window));
+        result.put("uv", pageViewMapper.uniqueVisitors(window));
+        result.put("canReadLeads", canRead);
+        Map<String, Long> channels = new TreeMap<>();
+        for (Map<String, Object> row : pageViewMapper.referrers(window)) {
+            String ref = VisitVO.source((String) row.get("referer"));
+            String host = ref.isEmpty() ? "direct" : ref.startsWith("/") ? "internal"
+                    : java.net.URI.create(ref).getHost().toLowerCase(Locale.ROOT);
+            channels.merge(host, toLong(row.get("n")), Long::sum);
+        }
+        result.put("channels", channels.entrySet().stream().map(e -> {
+            Map<String, Object> channel = new LinkedHashMap<>();
+            channel.put("domain", e.getKey());
+            channel.put("visits", e.getValue());
+            channel.put("ai", Arrays.asList("chatgpt.com", "perplexity.ai", "kimi.com", "doubao.com",
+                    "chat.deepseek.com", "gemini.google.com", "claude.ai").stream()
+                    .anyMatch(d -> e.getKey().equals(d) || e.getKey().endsWith("." + d)));
+            return channel;
+        }).collect(Collectors.toList()));
+        Map<String, long[]> pages = new TreeMap<>();
+        addPages(pages, pageViewMapper.pageTotals(window), 0);
+        if (canRead) addPages(pages, leadMapper.pageTotals(window, owner), 1);
+        result.put("pages", pages.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]))
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("path", e.getKey());
+                    item.put("visits", e.getValue()[0]);
+                    if (canRead) item.put("leads", e.getValue()[1]);
+                    return item;
+                }).collect(Collectors.toList()));
         return result;
     }
 
-    private List<Map<String, Object>> normalizeGeo(List<Map<String, Object>> raw) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map<String, Object> m : raw) {
-            Map<String, Object> item = new HashMap<>();
-            item.put("name", m.get("name"));
-            item.put("value", toLong(m.get("value")));
-            result.add(item);
+    private void addPages(Map<String, long[]> pages, List<Map<String, Object>> rows, int index) {
+        for (Map<String, Object> row : rows) {
+            String raw = (String) row.get("path");
+            if (raw != null && !raw.startsWith("/") && !VisitVO.source(raw).isEmpty()) {
+                java.net.URI uri = java.net.URI.create(raw);
+                raw = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+            }
+            String path = raw == null || !raw.startsWith("/") || raw.startsWith("//") ? "未知" : VisitVO.publicPath(raw);
+            pages.computeIfAbsent(path, k -> new long[2])[index] += toLong(row.get("n"));
         }
-        return result;
     }
 
     private long toLong(Object v) {
@@ -233,12 +276,9 @@ public class StatsServiceImpl implements StatsService {
     }
 
     @Override
-    public List<Map<String, Object>> getPageUrlDistribution() {
-        List<Map<String, Object>> items = pageViewMapper.findTopUsersLast30Days();
-        if (items.isEmpty()) {
-            return userMapper.findActiveUsers();
-        }
-        return items;
+    public List<Map<String, Object>> getPageUrlDistribution(String username) {
+        requireInternal(username);
+        return pageViewMapper.findTopUsersLast30Days();
     }
 
     @Override
@@ -248,12 +288,12 @@ public class StatsServiceImpl implements StatsService {
 
     @Override
     public List<Map<String, Object>> getLeadSources() {
-        return leadMapper.findLeadSources();
+        return leadMapper.findLeadSources(access.statsOwner());
     }
 
     @Override
     public List<Map<String, Object>> getMonthlyLeadTrend() {
-        return leadMapper.findMonthlyLeadTrend();
+        return leadMapper.findMonthlyLeadTrend(access.statsOwner());
     }
 
     @Override
@@ -282,11 +322,14 @@ public class StatsServiceImpl implements StatsService {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> getLeadPipeline() {
         String[] statuses = {"new", "contacted", "qualified", "quoted", "closed", "invalid"};
         String[] labels = {"待跟进", "已联系", "有意向", "已报价", "已成交", "无效线索"};
 
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("canReadLeads", !Long.valueOf(0L).equals(access.statsOwner()));
         List<Map<String, Object>> stages = new ArrayList<>();
 
         for (int i = 0; i < statuses.length; i++) {
@@ -294,14 +337,15 @@ public class StatsServiceImpl implements StatsService {
             stage.put("status", statuses[i]);
             stage.put("label", labels[i]);
 
-            LambdaQueryWrapper<Lead> countWrapper = new LambdaQueryWrapper<>();
+            LambdaQueryWrapper<Lead> countWrapper = access.statsScope();
             countWrapper.eq(Lead::getStatus, statuses[i]);
             long count = leadMapper.selectCount(countWrapper);
             stage.put("count", count);
 
-            LambdaQueryWrapper<Lead> recentWrapper = new LambdaQueryWrapper<>();
+            LambdaQueryWrapper<Lead> recentWrapper = access.statsScope();
             recentWrapper.eq(Lead::getStatus, statuses[i]);
-            recentWrapper.orderByDesc(Lead::getCreatedAt);
+            recentWrapper.select(Lead::getId, Lead::getName, Lead::getCompany, Lead::getSource, Lead::getScore);
+            recentWrapper.orderByDesc(Lead::getCreatedAt, Lead::getId);
             recentWrapper.last("LIMIT 3");
             List<Lead> recent = leadMapper.selectList(recentWrapper);
             stage.put("recent", recent.stream().map(l -> {
@@ -326,7 +370,7 @@ public class StatsServiceImpl implements StatsService {
         Long totalViews = pageViewMapper.countTotalPageViews();
         Long todayVisitors = pageViewMapper.countTodayUniqueVisitors().longValue();
         Integer todaySubmits = contactSubmissionMapper.countTodaySubmissions();
-        Integer todayLeads = leadMapper.countTodayLeads();
+        Integer todayLeads = leadMapper.countTodayLeads(access.statsOwner());
 
         Map<String, Object> step1 = new HashMap<>(); step1.put("name", "页面浏览"); step1.put("value", totalViews); result.add(step1);
         Map<String, Object> step2 = new HashMap<>(); step2.put("name", "独立访客"); step2.put("value", todayVisitors); result.add(step2);
@@ -344,17 +388,17 @@ public class StatsServiceImpl implements StatsService {
     @Override
     public void recordPageView(String pageType, Long pageId, Long userId, String pageUrl, String visitorId, String ipAddress, String userAgent, String referer, String country, String province, String city) {
         PageView pageView = new PageView();
-        pageView.setPageType(pageType);
+        pageView.setPageType(pageType != null && pageType.length() <= 50 ? pageType : "other");
         pageView.setPageId(pageId);
         pageView.setUserId(userId);
-        pageView.setPageUrl(pageUrl);
+        pageView.setPageUrl(VisitVO.publicPath(pageUrl));
         pageView.setVisitorId(visitorId);
         pageView.setIpAddress(ipAddress);
         pageView.setCountry(country);
         pageView.setProvince(province);
         pageView.setCity(city);
-        pageView.setUserAgent(userAgent);
-        pageView.setReferer(referer);
+        pageView.setUserAgent(userAgent != null && userAgent.length() > 500 ? userAgent.substring(0, 500) : userAgent);
+        pageView.setReferer(VisitVO.source(referer));
         pageViewMapper.insert(pageView);
     }
 
@@ -362,7 +406,7 @@ public class StatsServiceImpl implements StatsService {
     public void updatePageDuration(String visitorId, String pageUrl, Integer duration) {
         if (visitorId == null || pageUrl == null || duration == null) return;
         int secs = Math.max(0, Math.min(duration, 7200));
-        pageViewMapper.updateLastDuration(visitorId, pageUrl, secs);
+        pageViewMapper.updateLastDuration(visitorId, VisitVO.publicPath(pageUrl), secs);
     }
 
     @Override

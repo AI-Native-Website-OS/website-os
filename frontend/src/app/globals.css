@@ -273,3 +273,107 @@ html[lang="en"] [data-lang] {
 html[lang="ja"] [data-lang] {
   letter-spacing: 0.01em;
 }
+
+:focus-visible {
+  outline: 3px solid #2563eb !important;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+.block-carousel .slide-arrow {
+  @apply absolute top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-slate-900/65 text-white shadow-md transition hover:bg-slate-900/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 motion-reduce:transition-none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .block-carousel:not(:hover):not(:focus-within) .slide-arrow {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* The same tree is rendered in the site export and the interactive home page. */
+.business-map {
+  /* DEC-37: hide both live and noscript trees without removing the snapshot. */
+  display: none;
+  --branch-line: #a3b5c5;
+  padding: 3.5rem clamp(1.25rem, 5vw, 5rem);
+  background: radial-gradient(#dce5eb 0.8px, transparent 0.9px) 0 0 / 16px 16px, #f6f9fb;
+  color: #142b3e;
+  overflow-wrap: anywhere;
+}
+.business-map h2, .business-map .branch-title {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  font-weight: 600;
+}
+.business-map h2 {
+  width: fit-content;
+  margin: auto;
+  padding: .7rem 1.4rem;
+  background: #142b3e;
+  color: white;
+  border-radius: 2rem;
+  font-size: 1.125rem;
+}
+.business-map .map-branches {
+  max-width: 78rem;
+  margin: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(15rem,100%),1fr));
+  padding-top: 1.5rem;
+  position: relative;
+}
+.business-map .map-branches::before, .business-map .map-branches > li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 1.5rem;
+  border-left: 1px solid var(--branch-line);
+}
+.business-map .map-branches > li { position: relative; padding: 1.5rem .6rem 0; min-width: 0; }
+.business-map .map-branches > li::after {
+  content: '';
+  border-top: 1px solid var(--branch-line);
+  position: absolute;
+  inset: 0 0 auto;
+}
+.business-map .map-branches > li:first-child::after { left: 50%; }
+.business-map .map-branches > li:last-child::after { right: 50%; }
+.business-map .branch-title {
+  justify-content: space-between;
+  border: 1px solid #c0ced8;
+  background: white;
+  border-radius: .65rem;
+  padding: .9rem 1rem;
+  font-size: 1.1rem;
+}
+.business-map .branch-title svg { flex-shrink: 0; }
+.business-map a:hover, .business-map a:focus-visible { color: #075985; text-decoration: underline; }
+.business-map p { margin: .75rem 1rem; font-size: .9rem; color: #475569; }
+.business-map .map-leaves { margin: .55rem 0 0 1.25rem; }
+.business-map .map-leaves li { padding-left: 1.5rem; position: relative; }
+.business-map .map-leaves li::before {
+  position: absolute;
+  content: '';
+  left: 0;
+  top: 0;
+  width: 1rem;
+  height: 100%;
+  background: linear-gradient(var(--branch-line),var(--branch-line)) left center / 100% 1px no-repeat;
+  border-left: 1px solid var(--branch-line);
+}
+.business-map .map-leaves li:last-child::before { height: 50%; background: none; border-bottom: 1px solid var(--branch-line); }
+.business-map .map-leaves a { display: block; padding: .55rem .25rem; }
+@media (max-width: 68rem) {
+  .business-map .map-branches { grid-template-columns: 1fr; padding-top: 0; margin-left: .9rem; }
+  .business-map h2 { margin: 0; }
+  .business-map .map-branches > li { padding: 1.25rem 0 0 1.25rem; }
+  .business-map .map-branches::before { display: none; }
+  .business-map .map-branches > li::before { left: 0; height: 100%; }
+  .business-map .map-branches > li:last-child::before { height: 3rem; }
+  .business-map .map-branches > li:nth-child(n)::after { inset: 3rem auto auto 0; width: 1.25rem; }
+}

@@ -57,31 +57,31 @@ class StatsServiceTrendTest {
     @Test
     void weeklyTrendAlwaysReturnsSevenDaysWithZeroFill() {
         when(pageViewMapper.findWeeklyTrend())
-                .thenReturn(single(row(LocalDate.now().toString(), 10, 4)));
+                .thenReturn(single(row(LocalDate.now(ReportWindow.ZONE).toString(), 10, 4)));
 
         List<Map<String, Object>> trend = statsService.getWeeklyTrend();
 
         assertEquals(7, trend.size());
         Map<String, Object> today = trend.get(6);
-        assertEquals(LocalDate.now().toString(), today.get("date"));
+        assertEquals(LocalDate.now(ReportWindow.ZONE).toString(), today.get("date"));
         assertEquals(10L, today.get("pageViews"));
         assertEquals(4L, today.get("uniqueVisitors"));
         for (int i = 0; i < 6; i++) {
             assertEquals(0L, trend.get(i).get("pageViews"));
             assertEquals(0L, trend.get(i).get("uniqueVisitors"));
         }
-        assertEquals(LocalDate.now().minusDays(6).toString(), trend.get(0).get("date"));
+        assertEquals(LocalDate.now(ReportWindow.ZONE).minusDays(6).toString(), trend.get(0).get("date"));
     }
 
     @Test
     void trafficTrend30dAlwaysReturnsThirtyDaysWithZeroFill() {
         when(pageViewMapper.findTrafficTrend30Days())
-                .thenReturn(single(row(LocalDate.now().toString(), 7, 2)));
+                .thenReturn(single(row(LocalDate.now(ReportWindow.ZONE).toString(), 7, 2)));
 
         List<Map<String, Object>> trend = statsService.getTrafficTrend30d();
 
         assertEquals(30, trend.size());
-        assertEquals(LocalDate.now().minusDays(29).toString(), trend.get(0).get("date"));
+        assertEquals(LocalDate.now(ReportWindow.ZONE).minusDays(29).toString(), trend.get(0).get("date"));
         assertEquals(0L, trend.get(0).get("pageViews"));
         assertEquals(7L, trend.get(29).get("pageViews"));
         assertEquals(2L, trend.get(29).get("uniqueVisitors"));

@@ -118,6 +118,16 @@ public class IpLocationService {
         }
     }
 
+    /** Client events must not inherit the location of a resolver or the application host. */
+    public String[] lookupClient(String address) {
+        String ip = WebUtils.normalizeClientIp(address);
+        if (ip == null || WebUtils.isPrivateOrLoopback(ip) || !isPublicIp(ip)
+                || ip.startsWith("192.0.2.") || ip.startsWith("198.51.100.") || ip.startsWith("203.0.113.")) {
+            return new String[]{"", "", ""};
+        }
+        return resolveByIp(ip);
+    }
+
     /**
      * 解析 IP 归属地。
      *

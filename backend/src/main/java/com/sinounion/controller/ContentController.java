@@ -55,6 +55,13 @@ public class ContentController {
         if (item == null || (item.getStatus() != null && item.getStatus() != 1)) {
             return Result.error(404, "内容不存在");
         }
+        if ("resources".equals(item.getModuleKey()) && item.getCategoryId() != null && item.getFilePath() != null) {
+            ContentCategory category = contentCategoryService.getById(item.getCategoryId());
+            if (category != null && ("shendu-ziliao".equals(category.getSlug()) || "深度资料".equals(category.getName()))) {
+                item.setWhitepaper(true);
+                item.setFilePath(null);
+            }
+        }
         contentItemService.incrementView(item.getId());
         item.setViewCount((item.getViewCount() == null ? 0 : item.getViewCount()) + 1);
         return Result.success(item);

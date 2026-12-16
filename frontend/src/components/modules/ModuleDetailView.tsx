@@ -1,5 +1,8 @@
 'use client';
 
+import { sanitizeHtml } from '@/lib/sanitizeHtml';
+import AiSummary from '@/components/AiSummary';
+import type { SeoConfig } from '@/types';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -14,18 +17,24 @@ import { useSiteConfig } from '@/hooks/useSiteConfig';
 import { useI18n } from '@/i18n/I18nProvider';
 import SeoHead from '@/components/SeoHead';
 import Breadcrumb from '@/components/Breadcrumb';
-import FilePreview from '@/components/FilePreview';
+import dynamic from 'next/dynamic';
 import TocNav from '@/components/TocNav';
+import PaperAccess from './PaperAccess';
 import CtaForm from '@/components/CtaForm';
 import PageState from '@/components/PageState';
 import { BlockContent } from '@/components/BlockContent';
 import { parseContentSections, type SectionEntry } from '@/lib/blockData';
 import CrossRecommend from '@/components/CrossRecommend';
+import SiteImage from '@/components/SiteImage';
 import { getImageUrl, getFileUrl, downloadFile, formatDate, parseCoverScale } from '@/lib/utils';
 import { trackBehavior } from '@/lib/track';
 import { generateArticleSchema, toSiteIdentity } from '@/lib/seo';
 import { detailUrl, nestedDetailUrl, listUrl, categoryUrl } from '@/lib/moduleConfig';
 import { loadModule } from '@/lib/moduleLoader';
+
+const FilePreview = dynamic(() => import('@/components/FilePreview'), {
+  ssr: false, loading: () => <PageState loading />,
+});
 
 const loginPromptStyles = {
   wrapper: 'fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4',
@@ -48,7 +57,7 @@ function renderSections(sections: SectionEntry[], htmlFallback?: string) {
   if (items.length === 0 && htmlFallback) {
     return (
       <div className="prose prose-gray max-w-none">
-        <div dangerouslySetInnerHTML={{ __html: htmlFallback }} />
+        <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(htmlFallback) }} />
       </div>
     );
   }
@@ -56,6 +65,8 @@ function renderSections(sections: SectionEntry[], htmlFallback?: string) {
 }
 
 export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey: string; slug: string; categorySlug?: string }) {
+  const [seo, setSeo] = useState<SeoConfig | null>(null);
+  const [failedCover, setFailedCover] = useState<string>();
   const [moduleMeta, setModuleMeta] = useState<CoreModule | null>(null);
   const [resolvedKey, setResolvedKey] = useState(moduleKey);
   const [item, setItem] = useState<ContentItem | null>(null);
@@ -73,13 +84,19 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
   const router = useRouter();
 
   useEffect(() => {
+    let active = true;
+    setModuleMeta(null);
+    setResolvedKey(moduleKey);
     loadModule(moduleKey).then((m) => {
-      if (m) {
+      if (active && m) {
         setModuleMeta(m);
         setResolvedKey(m.moduleKey);
       }
     });
+    return () => { active = false; };
   }, [moduleKey]);
+
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!slug) {
@@ -88,47 +105,44 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
       return;
     }
 
-    const fetchData = async () => {
-      setLoading(true);
-      setError(null);
-      setItem(null);
-      setRelations({});
-      setCategoryName('');
-      try {
-        const response = await api.get(`/content/${moduleKey}/${slug}`);
-        const data: ContentItem = response.data;
-        setItem(data);
-        setResolvedKey(moduleKey);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError(null);
+    setItem(null);
+    setRelations({});
+    setCategoryName('');
+    api.get('/content/' + moduleKey + '/' + slug, { signal }).then(response => {
+      if (signal.aborted) return;
+      const data: ContentItem = response.data;
+      if (!data?.id) throw new Error('Missing content');
+      setItem(data);
+      setLoading(false);
 
-        if (data.categoryId) {
-          try {
-            const catRes = await api.get(`/content/${moduleKey}/categories`);
-            const cats: Array<{ id: number; name: string }> = catRes.data || [];
-            const found = cats.find((c) => c.id === data.categoryId);
-            if (found) setCategoryName(found.name);
-          } catch { /* ignore */ }
-        }
-
-        try {
-          const relationsResponse = await api.get('/content/relations', {
-            params: { moduleKey, slug },
-          });
-          setRelations(relationsResponse.data || {});
-        } catch { /* ignore */ }
-      } catch {
-        setError(t('publicPages.moduleDetail.loadFail'));
-      } finally {
-        setLoading(false);
+      // Metadata failures must leave the article usable.
+      if (data.categoryId) {
+        api.get('/content/' + moduleKey + '/categories', { signal }).then(result => {
+          const categories: Array<{ id: number; name: string }> = result.data || [];
+          const category = categories.find(c => c.id === data.categoryId);
+          if (!signal.aborted && category) setCategoryName(category.name);
+        }).catch(() => {});
       }
-    };
-    fetchData();
-  }, [moduleKey, slug, t]);
+      api.get('/content/relations', { params: { moduleKey, slug }, signal }).then(result => {
+        if (!signal.aborted) setRelations(result.data || {});
+      }).catch(() => {});
+    }).catch(() => {
+      if (signal.aborted) return;
+      setError(t('publicPages.moduleDetail.loadFail'));
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [moduleKey, slug, t, attempt]);
 
   useEffect(() => {
     if (item) {
       document.title = site.name ? `${item.title} - ${site.name}` : item.title;
     }
-  }, [item]);
+  }, [item, site.name]);
 
   const requireAuth = (action: () => void) => {
     if (!user) {
@@ -153,7 +167,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
   );
 
   if (loading) return <PageState loading />;
-  if (error) return <PageState error={error} />;
+  if (error) return <PageState error={error} onRetry={() => setAttempt(n => n + 1)} />;
   if (!item) return <PageState error={t('publicPages.moduleDetail.notFound')} />;
 
   const listPath = categorySlug ? categoryUrl(resolvedKey, categorySlug) : listUrl(resolvedKey);
@@ -171,6 +185,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
   const tag = moduleMeta?.moduleType === 2 ? '' : (categoryName || item.groupName || '');
   const relationsActive = Object.values(relations || {}).some((items) => items && items.length > 0);
   const { width: coverWidth, height: coverHeight } = parseCoverScale(item.coverScale);
+  const hasCover = item.coverImage && item.coverImage !== failedCover;
   const handleDownload = async () => {
     if (!item.filePath) return;
     trackBehavior('download', 'content', item.id);
@@ -189,6 +204,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
         keywords={`${item.title},${tag}`}
         path={currentUrl}
         pageId={item.id}
+        onConfig={setSeo}
         ogType="article"
         ogImage={getImageUrl(item.coverImage)}
         breadcrumbs={crumbs}
@@ -201,11 +217,13 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
         ]}
       />
       <div className="bg-white min-h-screen">
-        {item.coverImage ? (
+        {hasCover && item.coverImage ? (
           <div className="relative w-full bg-white">
             <div className="relative w-full mx-auto" style={{ maxWidth: coverWidth }}>
-              <img
-                src={getImageUrl(item.coverImage)}
+              <SiteImage
+                src={item.coverImage}
+                priority
+                onUnavailable={() => setFailedCover(item.coverImage)}
                 alt={item.title}
                 width={coverWidth}
                 height={coverHeight}
@@ -257,7 +275,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
           </div>
         )}
         <article className="max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          {!item.coverImage && (
+          {!hasCover && (
             <Link href={listPath} className="inline-flex items-center gap-2 text-gray-500 hover:text-black mb-8 transition-colors">
               <ArrowLeft className="w-4 h-4" />{t('publicPages.moduleDetail.backToList', { list: listLabel })}
             </Link>
@@ -265,7 +283,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-12 items-start">
             <div className="min-w-0">
               <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-                {!item.coverImage && (
+                {!hasCover && (
                   <>
                     {(tag || item.publishedAt || item.author || item.viewCount != null) && (
                       <div className="flex items-center gap-3 mb-4 flex-wrap">
@@ -293,6 +311,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
                     {item.summary && <p className="text-lg text-gray-500 mb-8 leading-relaxed">{item.summary}</p>}
                   </>
                 )}
+                <AiSummary summary={seo?.pageId===item.id ? seo?.geoSummary : undefined} />
                 <div className="space-y-10">
                   {renderSections(sections, htmlFallback)}
                 </div>
@@ -303,7 +322,8 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
                     </span>
                   </div>
                 )}
-                {item.filePath && (
+                {item.whitepaper ? <PaperAccess key={item.id} item={item} nested={!!categorySlug}
+                  requireAuth={requireAuth} /> : item.filePath && (
                   <div className="mt-8 pt-6 border-t border-gray-100">
                     <div className="flex items-center gap-3">
                       <button onClick={() => requireAuth(() => setPreviewFile({ url: getFileUrl(item.filePath!), name: item.fileName || item.filePath?.split('/').pop() || '' }))} className="flex items-center gap-2 px-5 py-2.5 border border-gray-300 text-gray-900 rounded-full font-medium hover:border-gray-400 transition-colors text-sm">
@@ -342,7 +362,7 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
           </div>
         </section>
       </div>
-      <CtaForm title={t('publicPages.moduleDetail.ctaTitle')} subtitle={t('publicPages.moduleDetail.ctaSubtitle')} source="content-cta" sourcePage={item.title} open={showCta} onClose={() => setShowCta(false)} />
+      <CtaForm title={t('publicPages.moduleDetail.ctaTitle')} subtitle={t('publicPages.moduleDetail.ctaSubtitle')} key={item.id} source="content-cta" contentId={item.id} open={showCta} onClose={() => setShowCta(false)} />
       {previewFile && <FilePreview fileUrl={previewFile.url} fileName={previewFile.name} onClose={() => setPreviewFile(null)} />}
       {showLoginPrompt && loginPrompt}
     </>

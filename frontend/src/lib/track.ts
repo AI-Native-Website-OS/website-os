@@ -1,4 +1,5 @@
 import api from './api';
+import { eventForm } from './transport';
 import config from '@/config';
 
 /**
@@ -10,9 +11,7 @@ export function trackBehavior(behaviorType: string, targetType?: string, targetI
   try {
     const visitorId = localStorage.getItem('visitorId') || '';
     if (!visitorId) return;
-    api.post('/stats/behavior', null, {
-      params: { visitorId, behaviorType, targetType, targetId, metadata },
-    }).catch(() => { /* silently fail */ });
+    api.post('/stats/behavior', eventForm({ visitorId, behaviorType, targetType, targetId, metadata })).catch(() => { /* silently fail */ });
   } catch {
     /* silently fail */
   }
@@ -23,12 +22,11 @@ export function trackBehavior(behaviorType: string, targetType?: string, targetI
  */
 export function trackPageDuration(visitorId: string, pageUrl: string, seconds: number) {
   if (typeof window === 'undefined' || !visitorId || seconds <= 0) return;
-  const url = `${config.api.baseUrl}/stats/page-leave?visitorId=${encodeURIComponent(visitorId)}&pageUrl=${encodeURIComponent(pageUrl)}&duration=${Math.round(seconds)}`;
+  const url = config.api.baseUrl + '/stats/page-leave';
+  const body = eventForm({ visitorId, pageUrl, duration: Math.round(seconds) });
   try {
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(url);
-    } else {
-      fetch(url, { method: 'POST', keepalive: true }).catch(() => { /* ignore */ });
+    if (!navigator.sendBeacon?.(url, body)) {
+      fetch(url, { method: 'POST', body, keepalive: true }).catch(() => { /* ignore */ });
     }
   } catch {
     /* ignore */

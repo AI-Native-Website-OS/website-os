@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useEffect, useMemo, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
@@ -31,7 +32,7 @@ function buildDefaultConfig(t: (key: string, params?: Record<string, string | nu
         key: 'enterprise', name: t('adminPages.aiWebsite.entName'), tagline: t('adminPages.aiWebsite.entTagline'), price: t('adminPages.aiWebsite.entPrice'), priceNote: t('adminPages.aiWebsite.entPriceNote'),
         description: t('adminPages.aiWebsite.entDesc'),
         features: t('adminPages.aiWebsite.entFeatures').split('\n'),
-        highlight: false, ctaLabel: t('adminPages.aiWebsite.entCta'), ctaUrl: '/about#contact',
+        highlight: false, ctaLabel: t('adminPages.aiWebsite.entCta'), ctaUrl: '/about/#contact',
       },
     ],
     comparisonRows: [
@@ -276,7 +277,7 @@ export default function AdminAiWebsitePage() {
                         className={`${inputCls(!!v.highlight)} text-base font-bold`}
                         placeholder={t('admin.ui.aiWebsite.namePlaceholder')}
                       />
-                      <button
+                      <button aria-label={buttonLabel('publicComp.delete')}
                         onClick={() => removeVersion(idx)}
                         className={`p-1.5 rounded-lg shrink-0 ${v.highlight ? 'text-gray-300 hover:text-red-400 hover:bg-white/10' : 'text-gray-400 hover:text-red-600 hover:bg-red-50'}`}
                       >
@@ -406,7 +407,7 @@ export default function AdminAiWebsitePage() {
                         </td>
                       ))}
                       <td className="py-2 px-3 text-center">
-                        <button onClick={() => removeRow(idx)} className="p-1 text-gray-400 hover:text-red-600">
+                        <button aria-label={buttonLabel('publicComp.delete')} onClick={() => removeRow(idx)} className="p-1 text-gray-400 hover:text-red-600">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </td>

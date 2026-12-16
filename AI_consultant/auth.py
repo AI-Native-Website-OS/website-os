@@ -7,6 +7,7 @@
 
 公开接口（聊天、健康检查、只读的 config/prompt-config 等）不经过鉴权。
 """
+from fallback_log import warn_fallback
 import base64
 import hashlib
 import hmac
@@ -68,13 +69,13 @@ def _candidate_keys(secret: str) -> list:
     # 标准 Base64（宽松：忽略非法字符）
     try:
         candidates.append(base64.b64decode(secret + "=" * (-len(secret) % 4), validate=False))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        warn_fallback("auth.legacy_encoding", fallback_error)
     # Base64URL（-/_ 映射为 +/）
     try:
         candidates.append(base64.urlsafe_b64decode(secret + "=" * (-len(secret) % 4)))
-    except Exception:
-        pass
+    except Exception as fallback_error:
+        warn_fallback("auth.url_encoding", fallback_error)
     for decoded in candidates:
         if decoded and decoded not in keys:
             keys.append(decoded)
@@ -114,6 +115,8 @@ def verify_jwt(token: str, secret: str) -> dict:
     exp = payload.get("exp")
     if exp is not None and time.time() > float(exp):
         raise ValueError("token expired")
+    if payload.get("type") == "refresh":
+        raise ValueError("access token required")
     return payload
 
 
@@ -148,6 +151,9 @@ def authenticate(authorization: Optional[str], x_internal_token: Optional[str]) 
             raise HTTPException(401, f"Invalid token: {e}")
         return {
             "type": "jwt",
+            "user_id": payload.get("userId"),
+            "version": payload.get("tokenVersion"),
+            "refresh": payload.get("type") == "refresh",
             "username": payload.get("username") or payload.get("sub") or "",
             "role": payload.get("role") or "",
         }
@@ -162,7 +168,15 @@ def requires_auth(method: str, path: str) -> bool:
     """判断请求路径是否需要鉴权。"""
     if method.upper() == "OPTIONS":
         return False
+    if method.upper() == "DELETE" and path.startswith("/ai/sessions/"):
+        return True
+    if method.upper() == "GET" and path.rstrip("/") == "/ai/sessions":
+        return True
     protected_prefixes = (
+        "/ai/sessions/review",
+        "/ai/prompt-config/admin",
+        "/ai/prompt-config/suggestions",
+        "/ai/sessions/remove",
         "/ai/memory",
         "/ai/forbidden/examples",
         "/ai/forbidden/refresh-embeddings",
@@ -172,6 +186,7 @@ def requires_auth(method: str, path: str) -> bool:
         "/ai/documents",
         "/ai/knowledge",
         "/ai/seo/generate",
+        "/ai/editorial",
         "/ai/catalog/reload",
         "/ai/stats",
         "/ai/token/logs",
@@ -184,3 +199,42 @@ def requires_auth(method: str, path: str) -> bool:
     if path in ("/ai/config", "/ai/prompt-config"):
         return method.upper() not in ("GET", "HEAD", "OPTIONS")
     return False
+
+
+def require_permission(identity: dict, code: str):
+    """Read live grants. A token role alone cannot authorize settings."""
+    if identity.get("type") == "internal":
+        return
+    if identity.get("refresh"):
+        raise HTTPException(401, "Access token required")
+    from db import get_db
+    from sqlalchemy import text
+    with get_db() as db:
+        allowed = db.execute(text("""
+            SELECT EXISTS (SELECT 1 FROM users u
+                JOIN role_permissions rp ON rp.role=u.role
+                JOIN permissions p ON p.id=rp.permission_id
+                WHERE u.username=:username AND u.id=:uid AND u.token_version=:version AND u.status=1 AND u.deleted=0
+                  AND u.user_type='INTERNAL' AND p.code=:permission)
+        """), {"username": identity.get("username"), "permission": code,
+               "uid": identity.get("user_id"), "version": identity.get("version")}).scalar()
+    if not allowed:
+        raise HTTPException(403, "Permission required")
+
+def chat_account(request):
+    """Resolve quota identity from active access credentials, never from form fields."""
+    authorization = request.headers.get("authorization")
+    if not authorization:
+        return None
+    identity = authenticate(authorization, None)
+    from db import get_db
+    from sqlalchemy import text
+    with get_db() as db:
+        user = db.execute(text("""
+            SELECT id, username, role FROM users
+            WHERE id=:uid AND username=:name AND token_version=:version AND deleted=0 AND status=1
+        """), {"uid":identity["user_id"], "name":identity["username"],
+               "version":identity["version"]}).first()
+    if user is None:
+        raise HTTPException(401, "Session expired")
+    return user

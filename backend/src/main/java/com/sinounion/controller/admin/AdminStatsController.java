@@ -3,6 +3,8 @@ package com.sinounion.controller.admin;
 import com.sinounion.common.Result;
 import com.sinounion.service.StatsService;
 import com.sinounion.vo.DashboardStatsVO;
+import com.sinounion.common.PageResult;
+import com.sinounion.vo.VisitVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +21,14 @@ import java.util.Map;
 public class AdminStatsController {
 
     private final StatsService statsService;
+
+    @GetMapping("/visits")
+    @PreAuthorize("hasAuthority('stats:view')")
+    public Result<PageResult<VisitVO>> visits(@RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) String range,
+            java.security.Principal principal) {
+        return Result.success(statsService.visits(principal.getName(), page, size, range));
+    }
 
     @Operation(summary = "获取仪表盘统计数据")
     @GetMapping("/dashboard")
@@ -46,8 +56,22 @@ public class AdminStatsController {
     @PreAuthorize("hasAuthority('stats:view')")
     public Result<List<Map<String, Object>>> getGeoDistribution(
             @RequestParam(defaultValue = "china") String scope,
-            @RequestParam(defaultValue = "all") String source) {
-        return Result.success(statsService.getGeoDistribution(scope, source));
+            @RequestParam(defaultValue = "visit") String source,
+            @RequestParam(defaultValue = "today") String range, java.security.Principal principal) {
+        return Result.success(statsService.getGeoDistribution(scope, source, range, principal.getName()));
+    }
+
+    @GetMapping("/unique-visitors")
+    @PreAuthorize("hasAuthority('stats:view')")
+    public Result<Long> uniqueVisitors(@RequestParam String range, java.security.Principal principal) {
+        return Result.success(statsService.uniqueVisitors(range, principal.getName()));
+    }
+
+    @GetMapping("/analytics")
+    @PreAuthorize("hasAuthority('stats:view')")
+    public Result<Map<String, Object>> analytics(@RequestParam(defaultValue = "today") String range,
+                                                java.security.Principal principal) {
+        return Result.success(statsService.analytics(range, principal.getName()));
     }
 
     @Operation(summary = "活跃趋势（线索/下载/AI对话）")
@@ -81,8 +105,8 @@ public class AdminStatsController {
     @Operation(summary = "具体页面URL访问分布")
     @GetMapping("/chart/page-url-distribution")
     @PreAuthorize("hasAuthority('stats:view')")
-    public Result<List<Map<String, Object>>> getPageUrlDistribution() {
-        return Result.success(statsService.getPageUrlDistribution());
+    public Result<List<Map<String, Object>>> getPageUrlDistribution(java.security.Principal principal) {
+        return Result.success(statsService.getPageUrlDistribution(principal.getName()));
     }
 
     @Operation(summary = "每日浏览量（近7天）")

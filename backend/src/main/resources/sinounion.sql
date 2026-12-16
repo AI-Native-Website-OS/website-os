@@ -136,10 +136,10 @@ COMMENT ON COLUMN core_modules.status IS '1=启用 0=禁用';
 COMMENT ON COLUMN core_modules.module_columns IS '首页模块展示列数(默认4)';
 
 INSERT INTO core_modules (module_key, module_name, module_title, module_description, module_type, is_system, path, sort_order, status) VALUES
-('home',  '首页', '', '', 2, 1, '/about', 0, 1),
+('home',  '首页', '', '', 2, 1, '/', 0, 1),
 ('demo-product',   '演示产品',   '演示模块', '这是一条示例种子数据，用于演示产品类自定义模块', 1, 0, '/demo-product', 1, 1),
 ('demo-solution',  '演示方案', '演示模块', '这是一条示例种子数据，用于演示解决方案类自定义模块', 2, 0, '/demo-solution', 2, 1),
-('about',  '关于我们', '', '', 2, 1, '/', 3, 0)
+('about',  '关于我们', '', '', 2, 1, '/about', 3, 0)
 ON CONFLICT (module_key) DO NOTHING;
 
 -- 内容分类表（双层嵌套自定义模块）
@@ -301,6 +301,9 @@ CREATE TABLE IF NOT EXISTS leads (
     province VARCHAR(100),
     city VARCHAR(100),
     interest_area VARCHAR(200),
+    job_title VARCHAR(100),
+    action_type VARCHAR(50),
+    resource_title VARCHAR(200),
     requirement TEXT,
     enterprise_type VARCHAR(100),
     business_direction VARCHAR(100),
@@ -313,6 +316,14 @@ CREATE TABLE IF NOT EXISTS leads (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_leads_date ON leads (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_status ON leads (status, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_source ON leads (source, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads (phone, source);
+CREATE INDEX IF NOT EXISTS idx_leads_email ON leads (email, source);
+CREATE INDEX IF NOT EXISTS idx_leads_page ON leads (source_page, status);
+CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads (assigned_to, created_at DESC, id DESC);
 
 DROP TRIGGER IF EXISTS trg_leads_updated_at ON leads;
 CREATE TRIGGER trg_leads_updated_at BEFORE UPDATE ON leads
@@ -333,6 +344,16 @@ COMMENT ON COLUMN leads.project_timeline IS '项目时间';
 COMMENT ON COLUMN leads.score IS '线索评分';
 COMMENT ON COLUMN leads.status IS 'new/contacted/qualified/quoted/closed/invalid';
 COMMENT ON COLUMN leads.assigned_to IS '分配销售';
+
+-- 深度资料首次领取记录。不复制联系方式。
+CREATE TABLE IF NOT EXISTS paper_claims (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    content_id BIGINT NOT NULL,
+    lead_id BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uk_paper_claim UNIQUE (user_id, content_id)
+);
 
 -- 14. 线索跟进记录表
 CREATE TABLE IF NOT EXISTS lead_activities (
@@ -405,6 +426,51 @@ CREATE TABLE IF NOT EXISTS industry_chains (
 COMMENT ON TABLE industry_chains IS '产业图谱表';
 
 -- 22. SEO配置表
+CREATE TABLE IF NOT EXISTS editorial_outputs (
+    target VARCHAR(64) PRIMARY KEY,
+    is_faq BOOLEAN NOT NULL,
+    record_id BIGINT NOT NULL,
+    UNIQUE (is_faq,record_id)
+);
+
+CREATE TABLE IF NOT EXISTS geo_document_versions (
+    id BIGSERIAL PRIMARY KEY,
+    file_key VARCHAR(20) NOT NULL CHECK (file_key IN ('llmsTxt','llmsFullTxt','robotsTxt','sitemapXml')),
+    source_hash VARCHAR(43) NOT NULL,
+    body TEXT,
+    publisher_id BIGINT NOT NULL,
+    published_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_geo_document_latest ON geo_document_versions(file_key,id DESC);
+
+CREATE TABLE IF NOT EXISTS editorial_versions (
+    id BIGSERIAL PRIMARY KEY,
+    kind VARCHAR(30) NOT NULL,
+    target VARCHAR(400) NOT NULL,
+    payload TEXT NOT NULL,
+    based_on BIGINT NOT NULL DEFAULT 0,
+    author_id BIGINT NOT NULL,
+    reviewer_id BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at TIMESTAMPTZ,
+    CONSTRAINT independent_review CHECK (kind = 'seo' OR reviewer_id IS NULL OR reviewer_id <> author_id)
+);
+CREATE INDEX IF NOT EXISTS idx_editorial_target ON editorial_versions(kind,target,id DESC);
+
+CREATE TABLE IF NOT EXISTS ai_facts (
+    id BIGSERIAL PRIMARY KEY,
+    category VARCHAR(20) NOT NULL,
+    title VARCHAR(120) NOT NULL,
+    body TEXT NOT NULL,
+    source VARCHAR(1024) NOT NULL,
+    author_id BIGINT NOT NULL,
+    reviewer_id BIGINT,
+    published_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revision INTEGER NOT NULL DEFAULT 1,
+    CONSTRAINT published_fact_review CHECK (published_at IS NULL OR reviewer_id IS NOT NULL)
+);
+
 CREATE TABLE IF NOT EXISTS seo_configs (
     id BIGSERIAL PRIMARY KEY,
     page_type VARCHAR(50),
@@ -560,9 +626,8 @@ CREATE TRIGGER trg_contacts_updated_at BEFORE UPDATE ON contacts
 -- 唯一约束，确保 ON CONFLICT DO NOTHING 生效，防止重复插入
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_contacts_type_value') THEN
-    DELETE FROM contacts a USING contacts b
-      WHERE a.id < b.id AND a.type = b.type AND a.value = b.value;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'contacts'::regclass AND conname = 'uq_contacts_type_value') THEN
+    -- 重复联系方式须经人工核对后处理。唯一约束冲突将中止本次迁移。
     ALTER TABLE contacts ADD CONSTRAINT uq_contacts_type_value UNIQUE (type, value);
   END IF;
 END $$;
@@ -578,6 +643,7 @@ COMMENT ON COLUMN contacts.sort_order IS '排序';
 -- ============================================================
 
 -- ----- 权限数据 -----
+-- upgrade-seed: 2.1.0-02
 INSERT INTO permissions (code, name, module, description) VALUES
 ('page:config:view',    '查看页面配置',   'page',       '查看首页、Banner、导航等配置'),
 ('page:config:edit',    '编辑页面配置',   'page',       '编辑首页、Banner、导航等配置'),
@@ -676,6 +742,7 @@ VALUES ('admin', '$2a$10$lmSNfJTvmFe0.t.5WBTUyuPmqwFWZ.7KzDfEvgBc3gyYj/qz5vJSy',
 ON CONFLICT (username) DO NOTHING;
 
 -- ----- 默认首页页脚配置（占位，部署后可在后台修改）-----
+-- upgrade-seed: 2.1.0-02
 INSERT INTO system_configs (config_key, config_value, config_type, description)
 VALUES
     ('theme_mode', 'light', 'system', 'theme_mode'),
@@ -685,17 +752,21 @@ VALUES
     ('sidebar_collapsed', 'false', 'system', 'sidebar_collapsed'),
     ('site_primary_color', '#000000', 'system', 'site_primary_color'),
     ('animations_enabled', 'true', 'system', 'animations_enabled'),
+    ('ai_guest_daily_limit', '5', 'system', 'ai_guest_daily_limit'),
+    ('ai_user_rate_limit', '30', 'system', 'ai_user_rate_limit')
+ON CONFLICT (config_key) DO NOTHING;
+
+INSERT INTO system_configs (config_key, config_value, config_type, description)
+VALUES
     (
         'site_brand',
-        '{"siteName":"示例科技","siteFullName":"示例科技有限公司","siteDescription":"示例科技是一家专注于企业数字化转型的服务商，致力于为客户提供端到端的数字化解决方案。","companyName":"示例科技有限公司","copyright":"示例科技有限公司 版权所有","contactPhone":"010-00000000","contactEmail":"demo@example.com","icpNumber":"ICP备案号待配置","url":"","logo":"/logo.png","favicon":"/logo-lable.png","openLinks":[{"label":"GitHub","url":"","icon":"github","enabled":true},{"label":"Gitee","url":"","icon":"gitee","enabled":true},{"label":"Docs","url":"","icon":"book","enabled":true},{"label":"Pilot","url":"","icon":"rocket","enabled":true}]}',
+        '{"siteName":"示例科技","siteFullName":"示例科技有限公司","siteDescription":"示例科技是一家专注于企业数字化转型的服务商，致力于为客户提供端到端的数字化解决方案。","companyName":"示例科技有限公司","copyright":"示例科技有限公司 版权所有","contactPhone":"010-00000000","contactEmail":"","icpNumber":"ICP备案号待配置","url":"","logo":"/logo.png","favicon":"/logo-lable.png","openLinks":[{"label":"GitHub","url":"","icon":"github","enabled":true},{"label":"Gitee","url":"","icon":"gitee","enabled":true},{"label":"Docs","url":"","icon":"book","enabled":true},{"label":"Pilot","url":"","icon":"rocket","enabled":true}]}',
         'system',
         'site_brand'
     ),
-    ('ai_guest_daily_limit', '5', 'system', 'ai_guest_daily_limit'),
-    ('ai_user_rate_limit', '30', 'system', 'ai_user_rate_limit'),
     (
         'home_footer',
-        '{"logo":"/logo.png","copyright":"示例科技有限公司 版权所有","policeIcon":"","icpNumber":"ICP备案号待配置","icpUrl":"","policeNumber":"公安备案号待配置","policeUrl":"","extra":[{"label":"公司名称","value":"示例科技有限公司"},{"label":"公司地址","value":"中国"},{"label":"联系电话","value":"010-00000000"},{"label":"邮箱","value":"demo@example.com"}]}',
+        '{"logo":"/logo.png","copyright":"示例科技有限公司 版权所有","policeIcon":"","icpNumber":"ICP备案号待配置","icpUrl":"","policeNumber":"公安备案号待配置","policeUrl":"","extra":[{"label":"公司名称","value":"示例科技有限公司"},{"label":"公司地址","value":"中国"},{"label":"联系电话","value":"010-00000000"},{"label":"邮箱","value":""}]}',
         'json',
         '首页页脚内容配置'
     )
@@ -708,6 +779,20 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
   id BIGSERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
   code VARCHAR(128) DEFAULT NULL,
+  site_code VARCHAR(64) DEFAULT 'community',
+  group_name VARCHAR(80) DEFAULT '',
+  public_enabled BOOLEAN DEFAULT FALSE,
+  chunk_size INTEGER DEFAULT 1024,
+  chunk_overlap INTEGER DEFAULT 50,
+  chunk_separator VARCHAR(50) DEFAULT E'\n\n',
+  text_preprocessing_rules JSON DEFAULT '[]'::json,
+  embedding_model VARCHAR(255),
+  embedding_dimension INTEGER,
+  top_k INTEGER DEFAULT 6,
+  threshold_min FLOAT DEFAULT 0.5,
+  threshold_max FLOAT DEFAULT 0.7,
+  reranker_model VARCHAR(255),
+  reranker_enabled BOOLEAN DEFAULT FALSE,
   description TEXT DEFAULT '',
   status INT DEFAULT 1,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -729,6 +814,7 @@ CREATE TABLE IF NOT EXISTS knowledge_documents (
   source_id BIGINT DEFAULT NULL,
   status INT DEFAULT 0,
   chunk_count INT DEFAULT 0,
+  images JSON,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -742,6 +828,8 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
   knowledge_base_id BIGINT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
   content TEXT NOT NULL,
   chunk_index INT DEFAULT 0,
+  media_type VARCHAR(20) DEFAULT 'text',
+  embedding vector,
   tokens INT DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -780,6 +868,14 @@ CREATE TABLE IF NOT EXISTS ai_message (
     session_id   VARCHAR(128) NOT NULL REFERENCES ai_session(session_id) ON DELETE CASCADE,
     role         VARCHAR(32) NOT NULL,
     content      JSONB NOT NULL,
+    reasoning JSON,
+    attachments JSON,
+    images JSON,
+    display_content JSON,
+    processing_status VARCHAR(24),
+    question_id INTEGER,
+    decision JSON,
+    error JSON,
     timestamp    DOUBLE PRECISION NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())
 );
 

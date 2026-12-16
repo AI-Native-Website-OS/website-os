@@ -10,10 +10,11 @@ import com.sinounion.entity.ContentItem;
 import com.sinounion.mapper.ContentCategoryMapper;
 import com.sinounion.mapper.ContentItemMapper;
 import com.sinounion.service.ContentItemService;
-import com.sinounion.service.SeoSyncService;
 import com.sinounion.util.SlugService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,7 +31,22 @@ public class ContentItemServiceImpl implements ContentItemService {
     private final ContentCategoryMapper contentCategoryMapper;
     private final SlugService slugService;
     private final ObjectMapper objectMapper;
-    private final SeoSyncService seoSyncService;
+    private final JdbcTemplate jdbc;
+    private final com.sinounion.service.ContentHistory history;
+
+    /** Only remove the derivative website document, never the manually maintained library. */
+    private void removeIndex(Long id) {
+        // A generated parent directory may contain this title until the next knowledge rebuild.
+        jdbc.update("UPDATE knowledge_documents d SET status=0 FROM knowledge_bases b,content_items i,core_modules m "
+                + "WHERE i.id=? AND i.module_key=m.module_key AND (i.deleted=1 OR i.status IS DISTINCT FROM 1) "
+                + "AND b.id=d.knowledge_base_id AND b.site_code='community' AND "
+                + "((i.category_id IS NULL AND d.source_type='core_module' AND d.source_id=m.id AND b.code='module:'||m.module_key) "
+                + "OR (d.source_type='content_category' AND d.source_id=i.category_id AND b.code='category:'||i.category_id))",id);
+        jdbc.update("DELETE FROM knowledge_documents d USING knowledge_bases b,content_items i "
+                + "WHERE i.id=? AND (i.deleted=1 OR i.status IS DISTINCT FROM 1) "
+                + "AND d.source_id=i.id AND d.source_type=i.module_key AND b.id=d.knowledge_base_id "
+                + "AND b.site_code='community' AND (b.code='module:'||i.module_key OR b.code LIKE 'category:%')",id);
+    }
 
     @Override
     public Page<ContentItem> getItems(String moduleKey, int page, int size, String keyword, String group, Long categoryId, Integer status, Boolean top) {
@@ -81,6 +97,7 @@ public class ContentItemServiceImpl implements ContentItemService {
     }
 
     @Override
+    @Transactional
     public ContentItem create(ContentItem item) {
         syncGroupNameFromCategory(item);
         ensureSlug(item, null);
@@ -91,14 +108,28 @@ public class ContentItemServiceImpl implements ContentItemService {
             throw new BusinessException("slug已存在：" + item.getSlug());
         }
         contentItemMapper.insert(item);
-        seoSyncService.syncFromContent(item);
+        history.capture(item.getId(),false);
         return item;
     }
 
+    private void requireManual(long id) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM editorial_outputs WHERE NOT is_faq AND record_id=?)",Boolean.class,id)))
+            throw new BusinessException(409,"请通过稿件审核修订或重新发布");
+    }
+
     @Override
+    @Transactional
     public ContentItem update(Long id, ContentItem item) {
+        if (Integer.valueOf(0).equals(item.getStatus()) && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM editorial_outputs WHERE NOT is_faq AND record_id=?)",Boolean.class,id))) {
+            batchUpdateStatus(java.util.Collections.singletonList(id),0);
+            return getById(id);
+        }
+        requireManual(id);
         ContentItem existing = contentItemMapper.selectById(id);
-        if (existing == null) return null;
+        if (existing == null || !existing.getModuleKey().equals(item.getModuleKey())) throw new BusinessException(404,"内容不存在");
+        history.capture(id,true);
+        if (item.getSlug()==null) item.setSlug(existing.getSlug());
         syncGroupNameFromCategory(item);
         ensureSlug(item, id);
         contentItemMapper.purgeDeletedByModuleAndSlug(item.getModuleKey(), item.getSlug());
@@ -111,27 +142,45 @@ public class ContentItemServiceImpl implements ContentItemService {
         }
         item.setId(id);
         contentItemMapper.updateById(item);
-        seoSyncService.syncFromContent(item);
-        return item;
+        removeIndex(id);
+        history.capture(id,false);
+        return contentItemMapper.selectById(id);
     }
 
     @Override
+    @Transactional
+    public ContentItem restore(String module,long id,long version,long expected) {
+        requireManual(id);
+        history.restore(module,id,version,expected);
+        removeIndex(id);
+        return contentItemMapper.selectById(id);
+    }
+
+    @Override
+    @Transactional
     public void delete(Long id) {
         contentItemMapper.deleteById(id);
+        removeIndex(id);
     }
 
     @Override
+    @Transactional
     public void batchDelete(List<Long> ids) {
-        for (Long id : ids) contentItemMapper.deleteById(id);
+        for (Long id : ids) delete(id);
     }
 
     @Override
+    @Transactional
     public void batchUpdateStatus(List<Long> ids, int status) {
         for (Long id : ids) {
             ContentItem item = new ContentItem();
             item.setId(id);
+            history.capture(id,true);
+            if (status!=0) requireManual(id);
             item.setStatus(status);
             contentItemMapper.updateById(item);
+            if (status!=1) removeIndex(id);
+            history.capture(id,false);
         }
     }
 

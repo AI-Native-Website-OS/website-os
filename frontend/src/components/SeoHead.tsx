@@ -10,6 +10,7 @@ interface SeoHeadProps extends SeoProps {
   breadcrumbs?: BreadcrumbItem[];
   additionalSchemas?: object[];
   pageId?: number;
+  onConfig?: (value: SeoConfig | null) => void;
 }
 
 const configCache = new Map<string, SeoConfig | null>();
@@ -36,6 +37,7 @@ export default function SeoHead({
   breadcrumbs,
   additionalSchemas = [],
   pageId,
+  onConfig,
 }: SeoHeadProps) {
   const [dbConfig, setDbConfig] = useState<SeoConfig | null>(null);
   const [site, setSite] = useState<SiteIdentity>(EMPTY_SITE_IDENTITY);
@@ -52,7 +54,7 @@ export default function SeoHead({
 
   useEffect(() => {
     const key = cacheKey(lookupUrl, pageId);
-    if (configCache.has(key)) {
+    if (!pageId && configCache.has(key)) {
       setDbConfig(configCache.get(key) || null);
       return;
     }
@@ -61,15 +63,14 @@ export default function SeoHead({
       .then((res) => {
         const cfg = res?.data ?? null;
         const value = cfg || null;
-        if (!cancelled) setDbConfig(value);
-        configCache.set(key, value);
+        if (!cancelled) { setDbConfig(value); onConfig?.(value); }
+        if (!pageId) configCache.set(key, value);
       })
       .catch(() => {
-        if (!cancelled) setDbConfig(null);
-        configCache.set(key, null);
+        if (!cancelled) { setDbConfig(null); onConfig?.(null); }
       });
     return () => { cancelled = true; };
-  }, [lookupUrl, pageId]);
+  }, [lookupUrl, pageId, onConfig]);
 
   const effectiveTitle = dbConfig?.title || title;
   const effectiveDescription = dbConfig?.description || description;

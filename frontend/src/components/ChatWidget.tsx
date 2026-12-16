@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -6,27 +7,20 @@ import { Send, Sparkles, User, Bot, ChevronRight, X, FileText, Paperclip, ImageI
 import aiApi from '@/lib/aiApi';
 import { aiService } from '@/lib/aiService';
 import api from '@/lib/api';
-import config from '@/config';
-import { generateVisitorId, secureRandomString } from '@/lib/utils';
+import { sendChat } from '@/lib/chatRequest';
+import { secureRandomString } from '@/lib/utils';
 import { parseDocumentFile } from '@/lib/fileParser';
 import { useAuth } from '@/hooks/useAuth';
-import Markdown from '@/components/Markdown';
+import dynamic from 'next/dynamic';
 import { useI18n } from '@/i18n/I18nProvider';
+import { chatPayload, type ChatFile as PendingFile } from '@/lib/chatPayload';
 import { t as translate } from '@/i18n/translate';
 import { DEFAULT_TEXT_STYLE, normalizeTextStyle, textStyleToCss, inputTextStyleToCss } from '@/lib/textStyle';
-import { friendlyChatError } from '@/lib/chatError';
 import type { TextStyle, ContentRecommendation } from '@/types';
+import AdvisorBrief, { draftBrief } from '@/components/AdvisorBrief';
 import RecommendationChips from '@/components/RecommendationChips';
 
-interface PendingFile {
-  id: string;
-  type: 'image' | 'audio' | 'file';
-  url: string;
-  name: string;
-  textContent?: string;
-  rawBase64?: string;
-  parseError?: string;
-}
+const Markdown = dynamic(() => import('@/components/Markdown'));
 
 interface Message {
   role: 'user' | 'assistant';
@@ -36,7 +30,7 @@ interface Message {
   files?: PendingFile[];
   recommendations?: {
     items?: ContentRecommendation[];
-    action?: 'showForm';
+    action?: 'showForm' | 'handoff';
     actionData?: { mode?: string; requirement?: string };
   };
 }
@@ -49,162 +43,6 @@ interface LeadForm {
   requirement: string;
 }
 
-interface ChatStreamContext {
-  setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
-  setLeadForm: React.Dispatch<React.SetStateAction<LeadForm>>;
-  setShowLeadForm: (v: boolean) => void;
-}
-
-function buildUserInput(text: string, files: PendingFile[]): string {
-  const textFiles = files.filter(f => f.type === 'file' && f.textContent);
-  if (textFiles.length === 0) return text;
-  const parts = textFiles.map(f => `以下是我上传的文件${f.name}的内容：\n\`\`\`\n${f.textContent}\n\`\`\``);
-  return parts.join('\n\n') + `\n\n${text || '请分析这个文件'}`;
-}
-
-function buildChatBody(user: any, userInput: string, sessionId: string, text: string, files: PendingFile[]): Record<string, any> {
-  const body: Record<string, any> = { user_input: userInput, session_id: sessionId, username: user?.realName || user?.username || '', role: user?.role || '', original_input: text || (files.length > 0 ? translate('publicComp.viewAttachment') : '') };
-  if (files.length > 0) {
-    const imgUrls = files.filter(f => f.type === 'image').map(f => f.url);
-    if (imgUrls.length > 0) body.images = imgUrls;
-    body.attachments = files.filter(f => f.type !== 'image').map(f => ({ type: 'file' as const, name: f.name, ...(f.rawBase64 ? { base64: f.rawBase64 } : {}) }));
-  }
-  return body;
-}
-
-function pushAssistant(prev: Message[], content: string): Message[] {
-  return [...prev, { role: 'assistant', content, timestamp: new Date() }];
-}
-
-function appendReasoning(prev: Message[], content: string): Message[] {
-  const updated = [...prev];
-  const last = updated[updated.length - 1];
-  if (last && last.role === 'assistant') {
-    updated[updated.length - 1] = { ...last, reasoning: (last.reasoning || '') + content };
-  } else {
-    updated.push({ role: 'assistant', content: '', reasoning: content, timestamp: new Date() });
-  }
-  return updated;
-}
-
-function appendContent(prev: Message[], content: string): Message[] {
-  const updated = [...prev];
-  const last = updated[updated.length - 1];
-  if (last && last.role === 'assistant') {
-    last.content += content;
-  } else {
-    updated.push({ role: 'assistant', content, timestamp: new Date() });
-  }
-  return updated;
-}
-
-function finalizeAssistant(prev: Message[], parsed: any): Message[] {
-  const updated = [...prev];
-  const last = updated[updated.length - 1];
-  if (last && last.role === 'assistant') {
-    updated[updated.length - 1] = { ...last, content: parsed.content || last.content, reasoning: parsed.reasoning || last.reasoning, recommendations: parsed.recommendations };
-  } else {
-    updated.push({ role: 'assistant', content: parsed.content || '', reasoning: parsed.reasoning, recommendations: parsed.recommendations, timestamp: new Date() });
-  }
-  return updated;
-}
-
-function handleChatEvent(parsed: any, ctx: ChatStreamContext): boolean {
-  if (parsed.type === 'error') {
-    ctx.setMessages(prev => pushAssistant(prev, friendlyChatError(parsed.code)));
-    return true;
-  }
-  if (parsed.type === 'reasoning' && parsed.content) {
-    ctx.setMessages(prev => appendReasoning(prev, parsed.content));
-    return false;
-  }
-  if (parsed.type === 'content' && parsed.content) {
-    ctx.setMessages(prev => appendContent(prev, parsed.content));
-    return false;
-  }
-  if (parsed.type === 'done') {
-    ctx.setMessages(prev => finalizeAssistant(prev, parsed));
-    if (parsed.recommendations?.action === 'showForm') {
-      const req = parsed.recommendations?.actionData?.requirement;
-      if (req) {
-        ctx.setLeadForm(prev => ({ ...prev, requirement: req }));
-      }
-      ctx.setShowLeadForm(true);
-    }
-    return false;
-  }
-  return false;
-}
-
-async function consumeChatStream(body: ReadableStream<Uint8Array>, ctx: ChatStreamContext): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      let parsed: any;
-      try {
-        parsed = JSON.parse(line.substring(6));
-      } catch {
-        continue;
-      }
-      if (handleChatEvent(parsed, ctx)) break;
-    }
-  }
-}
-
-async function streamChat(body: Record<string, any>, ctx: ChatStreamContext): Promise<void> {
-  const controller = new AbortController();
-  const response = await fetch(config.ai.baseUrl + '/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  });
-  if (!response.ok) throw new Error('Request failed');
-  if (!response.body) throw new Error('Stream not available');
-  await consumeChatStream(response.body, ctx);
-}
-
-async function retryChatRequest(user: any, userInput: string, sessionId: string, text: string, files: PendingFile[], ctx: ChatStreamContext): Promise<void> {
-  const body = buildChatBody(user, userInput, sessionId, text, files);
-  const resp = await (await fetch(config.ai.baseUrl + '/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })).json();
-  ctx.setMessages(prev => {
-    const updated = [...prev];
-    const last = updated[updated.length - 1];
-    if (last && last.role === 'assistant') {
-      updated[updated.length - 1] = { ...last, content: resp.content || resp.message || last.content, reasoning: resp.reasoning || last.reasoning, recommendations: resp.recommendations };
-    } else {
-      updated.push({ role: 'assistant', content: resp.content || resp.message || translate('publicComp.fallbackAdvisorSoon'), reasoning: resp.reasoning, recommendations: resp.recommendations, timestamp: new Date() });
-    }
-    return updated;
-  });
-  if (resp.recommendations?.action === 'showForm') {
-    ctx.setShowLeadForm(true);
-  }
-}
-
-function pushAssistantFallback(prev: Message[]): Message[] {
-  const content = friendlyChatError('connection');
-  const updated = [...prev];
-  const last = updated[updated.length - 1];
-  if (last && last.role === 'assistant') {
-    last.content = content;
-  } else {
-    updated.push({ role: 'assistant', content, timestamp: new Date() });
-  }
-  return updated;
-}
 
 export default function ChatWidget() {
   const { t } = useI18n();
@@ -215,7 +53,8 @@ export default function ChatWidget() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState('');
-  const [visitorId, setVisitorId] = useState('');
+  const [leadError, setLeadError] = useState('');
+  const [summaryConfirmed, setSummaryConfirmed] = useState(false);
   const [showLeadForm, setShowLeadForm] = useState(false);
   const [leadSubmitted, setLeadSubmitted] = useState(false);
   const [leadForm, setLeadForm] = useState<LeadForm>({
@@ -249,14 +88,12 @@ export default function ChatWidget() {
 
   useEffect(() => {
     const sid = 'session_' + Date.now() + '_' + secureRandomString(9);
-    const vid = generateVisitorId();
     setSessionId(sid);
-    setVisitorId(vid);
     
     const fallback = translate('publicComp.greeting');
     setMessages([{ role: 'assistant', content: fallback, timestamp: new Date() }]);
 
-    aiService.config.get().then((cfg: any) => {
+    aiService.config.get().then((cfg) => {
       if (typeof cfg?.llm_thinking_enabled === 'boolean') {
         setThinkingEnabled(cfg.llm_thinking_enabled);
       }
@@ -268,7 +105,7 @@ export default function ChatWidget() {
         setMessages([{ role: 'assistant', content: msg, timestamp: new Date() }]);
       }
     }).catch(() => {});
-    aiService.promptConfig.get().then((res: any) => {
+    aiService.promptConfig.get().then((res) => {
       if (res.suggestions && res.suggestions.length > 0) {
         setSuggestions(res.suggestions);
       }
@@ -296,7 +133,6 @@ export default function ChatWidget() {
     setInput('');
     setPendingFiles([]);
 
-    const userInput = buildUserInput(text, files);
 
     if (files.length > 0) {
       setMessages((prev) => [...prev, { role: 'user', content: text || t('publicComp.viewAttachment'), files, timestamp: new Date() }]);
@@ -305,18 +141,12 @@ export default function ChatWidget() {
     }
     setLoading(true);
 
-    const ctx: ChatStreamContext = { setMessages, setLeadForm, setShowLeadForm };
-
     try {
-      await streamChat(buildChatBody(user, userInput, sessionId, text, files), ctx);
-    } catch (e) {
-      console.error('[ChatWidget] sendMessage error:', e);
-      try {
-        await retryChatRequest(user, userInput, sessionId, text, files, ctx);
-      } catch (e2) {
-        console.error('[ChatWidget] retry also failed:', e2);
-        ctx.setMessages(prev => pushAssistantFallback(prev));
-      }
+      const timestamp = new Date();
+      await sendChat(chatPayload(user, sessionId, text, files, translate), answer => setMessages(prev => {
+        const reply: Message = { ...answer, timestamp };
+        return [...(prev[prev.length - 1]?.role === 'assistant' ? prev.slice(0, -1) : prev), reply];
+      }));
     } finally {
       setLoading(false);
     }
@@ -331,49 +161,34 @@ export default function ChatWidget() {
 
   const handleLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || !summaryConfirmed || !leadForm.requirement.trim()) return;
     setLoading(true);
-
+    setLeadError('');
     try {
-      await api.post('/leads', {
-        ...leadForm,
-        source: 'ai_chat',
-        sourcePage: window.location.pathname,
-        sessionId,
-        visitorId,
+      const result = await api.post<unknown, {code: number; message: string}>('/leads', {
+        ...leadForm, source: 'ai_chat', sourcePage: window.location.pathname, summaryConfirmed,
       });
+      if (result.code !== 200) {
+        setLeadError(t(result.message === 'duplicate_submission' ? 'publicHome.duplicateSubmission' : 'publicHome.submitFailRetryShort'));
+        return;
+      }
       setLeadSubmitted(true);
       setMessages((prev) => [...prev, { 
         role: 'assistant', 
         content: t('publicComp.leadThanks'),
         timestamp: new Date() 
       }]);
-    } catch (error) {
-      console.error('Failed to submit lead:', error);
+    } catch {
+      setLeadError(t('publicHome.submitFailRetryShort'));
     } finally {
       setLoading(false);
     }
   };
 
-  const userMessageCount = messages.filter(m => m.role === 'user').length;
-  const aiResponseCount = messages.filter(m => m.role === 'assistant' && m.content.length > 0).length;
-
-  // Auto-trigger lead form after 2+ meaningful exchanges
-  useEffect(() => {
-    if (userMessageCount >= 2 && aiResponseCount >= 2 && !showLeadForm && !leadSubmitted && !localStorage.getItem('sn_chat_lead_triggered')) {
-      const firstQuestion = messages.find(m => m.role === 'user')?.content || '';
-      setLeadForm(prev => ({
-        ...prev,
-        requirement: firstQuestion ? `AI咨询：${firstQuestion.substring(0, 100)}` : prev.requirement,
-      }));
-      const timer = setTimeout(() => {
-        localStorage.setItem('sn_chat_lead_triggered', '1');
-        setShowLeadForm(true);
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [userMessageCount, aiResponseCount, showLeadForm, leadSubmitted, messages]);
-
-  const handleGenerateSolution = () => {
+  const handleGenerateSolution = (index: number) => {
+    setSummaryConfirmed(false);
+    setLeadError('');
+    setLeadForm(prev => ({...prev, requirement: draftBrief(messages, index)}));
     setShowLeadForm(true);
   };
 
@@ -573,7 +388,7 @@ export default function ChatWidget() {
           {messages.length > 2 && !showLeadForm && (
             <div className="px-6 pb-4">
               <button
-                onClick={handleGenerateSolution}
+                onClick={() => handleGenerateSolution(messages.length - 1)}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-black text-white rounded-full text-sm font-medium hover:bg-gray-800 transition-colors"
               >
                 <FileText className="w-4 h-4" />
@@ -608,7 +423,7 @@ export default function ChatWidget() {
                     )}
                     <span className="truncate max-w-[120px]">{f.name}</span>
                     {f.parseError && <span className="text-amber-600 text-[10px] truncate max-w-[80px]" title={f.parseError}>{t('publicComp.parseFailed')}</span>}
-                    <button onClick={() => removePendingFile(f.id)} className="ml-0.5 p-0.5 hover:bg-gray-200 rounded-full">
+                    <button aria-label={buttonLabel('publicComp.remove')} onClick={() => removePendingFile(f.id)} className="ml-0.5 p-0.5 hover:bg-gray-200 rounded-full">
                       <X className="w-3 h-3" />
                     </button>
                   </div>
@@ -623,7 +438,7 @@ export default function ChatWidget() {
                 onChange={handleFileSelect}
                 accept=".txt,.md,.csv,.docx,.pdf,.jpg,.jpeg,.png,.gif,.webp"
               />
-              <button
+              <button aria-label={buttonLabel('publicComp.attach')}
                 onClick={() => fileInputRef.current?.click()}
                 disabled={loading || uploading}
                 className="p-3 text-gray-400 hover:text-black transition-colors disabled:opacity-50"
@@ -640,7 +455,7 @@ export default function ChatWidget() {
                 className="flex-1 px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent resize-none placeholder:text-[color:var(--ph-color)]"
                 disabled={loading || uploading}
               />
-              <button
+              <button aria-label={buttonLabel('publicComp.sendMessage')}
                 onClick={() => sendMessage()}
                 disabled={loading || (!input.trim() && pendingFiles.length === 0)}
                 className="px-5 py-3 bg-black text-white rounded-xl font-medium hover:bg-gray-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -661,7 +476,7 @@ export default function ChatWidget() {
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="bg-white rounded-2xl p-8 max-w-md w-full"
+              className="bg-white rounded-2xl p-8 max-w-md w-full max-h-[92dvh] overflow-y-auto"
             >
               {leadSubmitted ? (
                 <div className="text-center">
@@ -684,7 +499,7 @@ export default function ChatWidget() {
                 <>
                   <div className="flex justify-between items-center mb-6">
                     <h3 className="text-xl font-semibold text-black">{t('publicComp.getCustomSolution')}</h3>
-                    <button
+                    <button aria-label={buttonLabel('publicComp.close')}
                       onClick={() => setShowLeadForm(false)}
                       className="p-1 hover:bg-gray-100 rounded-full transition-colors"
                     >
@@ -737,19 +552,13 @@ export default function ChatWidget() {
                         className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent disabled:bg-gray-50 disabled:text-gray-500"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">{t('publicComp.requirement')}</label>
-                      <textarea
-                        rows={3}
-                        value={leadForm.requirement}
-                        onChange={(e) => setLeadForm({ ...leadForm, requirement: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent resize-none"
-                        placeholder={t('publicComp.requirementPlaceholder')}
-                      />
-                    </div>
+                    <AdvisorBrief value={leadForm.requirement} confirmed={summaryConfirmed}
+                      onChange={requirement => setLeadForm(prev => ({...prev, requirement}))}
+                      onConfirm={setSummaryConfirmed} />
+                    {leadError && <p role="alert">{leadError}</p>}
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={loading || !summaryConfirmed}
                       className="w-full px-6 py-3 bg-black text-white rounded-full font-medium hover:bg-gray-800 transition-colors disabled:opacity-50"
                     >
                       {loading ? t('publicComp.submitting') : t('publicComp.submitRequirement')}

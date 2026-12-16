@@ -13,6 +13,7 @@ public interface ContentItemService {
     ContentItem getById(Long id);
     ContentItem create(ContentItem item);
     ContentItem update(Long id, ContentItem item);
+    ContentItem restore(String module,long id,long version,long expected);
     void delete(Long id);
     void batchDelete(List<Long> ids);
     void batchUpdateStatus(List<Long> ids, int status);

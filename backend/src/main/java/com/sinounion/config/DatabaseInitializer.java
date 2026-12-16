@@ -22,8 +22,6 @@ public class DatabaseInitializer {
     private final JdbcTemplate jdbcTemplate;
     private final SqlSchemaBootstrap sqlSchemaBootstrap;
 
-    private boolean vectorAvailable;
-
     public DatabaseInitializer(JdbcTemplate jdbcTemplate, SqlSchemaBootstrap sqlSchemaBootstrap) {
         this.jdbcTemplate = jdbcTemplate;
         this.sqlSchemaBootstrap = sqlSchemaBootstrap;
@@ -31,109 +29,8 @@ public class DatabaseInitializer {
 
     @PostConstruct
     public void init() {
-        try {
-            try {
-                jdbcTemplate.execute("CREATE EXTENSION IF NOT EXISTS vector");
-            } catch (Exception e) {
-                log.debug("Cannot create vector extension: {}", e.getMessage());
-            }
-            vectorAvailable = vectorExtensionExists();
-
-            // 以 sinounion.sql 为唯一数据源：每次启动补齐缺失的表/字段/索引/触发器，
-            // 种子 INSERT 仅在首次初始化时执行。
-            sqlSchemaBootstrap.bootstrap();
-
-            migrateVectorColumns();
-
-            ensureSuperAdminPermissions();
-
-            seedModelConfigFromEnv();
-        } catch (Exception e) {
-            log.error("Failed to initialize database", e);
-        }
-    }
-
-    private boolean vectorExtensionExists() {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM pg_extension WHERE extname = 'vector'", Integer.class);
-            return count != null && count > 0;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * 确保超级管理员角色拥有全部权限映射（幂等）。
-     * 用于修复旧库缺失权限映射导致的 403，以及后续新增权限点自动同步给 SUPER_ADMIN。
-     */
-    private void ensureSuperAdminPermissions() {
-        try {
-            if (!tableExists("permissions") || !tableExists("role_permissions")) {
-                return;
-            }
-            jdbcTemplate.update(
-                "INSERT INTO role_permissions (role, permission_id) SELECT 'SUPER_ADMIN', id FROM permissions ON CONFLICT (role, permission_id) DO NOTHING");
-        } catch (Exception e) {
-            log.warn("Failed to ensure SUPER_ADMIN permissions: {}", e.getMessage());
-        }
-    }
-
-    private boolean tableExists(String tableName) {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
-                    Integer.class, tableName.toLowerCase());
-            return count != null && count > 0;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * pgvector 相关列无法在 sinounion.sql 中稳定声明（依赖扩展与旧库升级），单独处理：
-     * 为 knowledge_chunks 补 embedding 列并做类型升级，同时确保存在默认知识库。
-     */
-    private void migrateVectorColumns() {
-        if (tableExists("knowledge_chunks")) {
-            if (!columnExists("knowledge_chunks", "embedding")) {
-                if (vectorAvailable) {
-                    try {
-                        jdbcTemplate.execute("ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding vector(2048)");
-                        log.info("Added knowledge_chunks.embedding column");
-                    } catch (Exception e) {
-                        log.warn("Failed to add embedding column: {}", e.getMessage());
-                    }
-                } else {
-                    log.info("pgvector not available, knowledge_chunks will not have vector column");
-                }
-            } else {
-                try {
-                    String type = jdbcTemplate.queryForObject(
-                        "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'knowledge_chunks' AND column_name = 'embedding'",
-                        String.class);
-                    if ("ARRAY".equalsIgnoreCase(type)) {
-                        jdbcTemplate.execute("ALTER TABLE knowledge_chunks ALTER COLUMN embedding TYPE vector(2048) USING embedding::vector");
-                        log.info("Migrated knowledge_chunks.embedding from double precision[] to vector(2048)");
-                    }
-                } catch (Exception e) {
-                    log.warn("Failed to migrate embedding column type: {}", e.getMessage());
-                }
-            }
-        }
-
-        // Ensure a default knowledge base exists (ID=1)
-        if (tableExists("knowledge_bases")) {
-            try {
-                Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM knowledge_bases", Integer.class);
-                if (count != null && count == 0) {
-                    jdbcTemplate.execute("INSERT INTO knowledge_bases (id, name, description) VALUES (1, '网站内容', '同步的产品、方案、案例、文章等网站内容')");
-                    log.info("Created default knowledge base '网站内容'");
-                }
-            } catch (Exception e) {
-                log.debug("Default knowledge base creation: {}", e.getMessage());
-            }
-        }
+        sqlSchemaBootstrap.bootstrap();
+        seedModelConfigFromEnv();
     }
 
     /**
@@ -142,9 +39,6 @@ public class DatabaseInitializer {
      */
     private void seedModelConfigFromEnv() {
         try {
-            if (!tableExists("system_configs")) {
-                return;
-            }
             Map<String, String> envFile = readEnvFile();
             for (String key : ModelConfigKeys.DB_BACKED_KEYS) {
                 Integer count = jdbcTemplate.queryForObject(
@@ -164,12 +58,12 @@ public class DatabaseInitializer {
                     continue;
                 }
                 jdbcTemplate.update(
-                        "INSERT INTO system_configs (config_key, config_value, config_type, description) VALUES (?, ?, 'model', ?)",
+                        "INSERT INTO system_configs (config_key, config_value, config_type, description) VALUES (?, ?, 'model', ?) ON CONFLICT (config_key) DO NOTHING",
                         key, value, ModelConfigKeys.DESCRIPTIONS.getOrDefault(key, "AI 模型配置"));
                 log.info("Seeded model config {} into system_configs", key);
             }
         } catch (Exception e) {
-            log.warn("Failed to seed model configs into system_configs: {}", e.getMessage());
+            log.warn("Optional model defaults unavailable: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -195,16 +89,5 @@ public class DatabaseInitializer {
             }
         } catch (IOException ignored) {}
         return map;
-    }
-
-    private boolean columnExists(String tableName, String columnName) {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ? AND column_name = ?",
-                    Integer.class, tableName.toLowerCase(), columnName.toLowerCase());
-            return count != null && count > 0;
-        } catch (Exception e) {
-            return false;
-        }
     }
 }

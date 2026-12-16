@@ -15,6 +15,7 @@ import java.util.List;
 public class FaqServiceImpl implements FaqService {
 
     private final FaqMapper faqMapper;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Override
     public Faq createFaq(Faq faq) {
@@ -24,6 +25,11 @@ public class FaqServiceImpl implements FaqService {
 
     @Override
     public Faq updateFaq(Long id, Faq faq) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM editorial_outputs WHERE is_faq AND record_id=?)",Boolean.class,id))) {
+            if (!Integer.valueOf(0).equals(faq.getStatus())) throw new com.sinounion.common.BusinessException(409,"请通过稿件审核修订");
+            faq = new Faq();
+            faq.setStatus(0);
+        }
         faq.setId(id);
         faqMapper.updateById(faq);
         return faq;

@@ -153,4 +153,14 @@ class IpLocationServiceFallbackTest {
         assertEquals("上海市", location[1]);
         assertEquals("上海市", location[2]);
     }
+
+    @Test
+    void clientEventsDoNotUseDnsOrServerWhenLegacyFallbackIsConfigured() {
+        IpLocationService service = service("offline", "dns,server");
+        service.init();
+        for (String ip : Arrays.asList("10.0.0.9", "127.0.0.1", "::1", "203.0.113.9", null)) {
+            assertEquals("", String.join("", service.lookupClient(ip)));
+        }
+        assertEquals("江苏省", service.lookupClient(PUBLIC_FIXTURE_IP)[1]);
+    }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import config from '@/config';
+import { accessToken } from '@/lib/tokenRefresh';
 import { useI18n } from '@/i18n/I18nProvider';
 
 declare global {
@@ -17,17 +18,16 @@ export default function ApiDocsPage() {
   useEffect(() => {
     const loadSwaggerUi = () => {
       if (!containerRef.current) return;
-      const token =
-        typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-
       new window.SwaggerUIBundle({
         url: `${config.api.baseUrl}/v3/api-docs`,
         dom_id: '#swagger-ui-container',
         deepLinking: true,
         displayRequestDuration: true,
-        persistAuthorization: true,
+        persistAuthorization: false,
+        validatorUrl: null,
         requestInterceptor: (req: any) => {
-          if (token) {
+          const token = accessToken();
+          if (token && new URL(req.url, window.location.href).origin === window.location.origin) {
             req.headers.Authorization = `Bearer ${token}`;
           }
           return req;
@@ -35,32 +35,23 @@ export default function ApiDocsPage() {
       });
     };
 
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '/vendor/swagger-ui/swagger-ui.css';
+    document.head.appendChild(link);
+    const script = document.createElement('script');
     if (window.SwaggerUIBundle) {
       loadSwaggerUi();
     } else {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js';
+      script.src = '/vendor/swagger-ui/swagger-ui-bundle.js';
       script.async = true;
-      script.crossOrigin = 'anonymous';
-      script.integrity =
-        'sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep';
       script.onload = loadSwaggerUi;
       document.head.appendChild(script);
-
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css';
-      link.crossOrigin = 'anonymous';
-      link.integrity =
-        'sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn';
-      document.head.appendChild(link);
     }
-
     return () => {
-      const script = document.querySelector(
-        'script[src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"]'
-      );
-      if (script) script.remove();
+      script.onload = null;
+      script.remove();
+      link.remove();
     };
   }, []);
 

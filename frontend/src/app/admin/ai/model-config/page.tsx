@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { adminApi } from '@/lib/adminApi';
@@ -163,7 +164,7 @@ function TextField({ field, inputValue, inputPlaceholder, showKey, onChange, onT
         className="w-full max-w-md px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black/10 focus:border-black transition-colors"
       />
       {field.type === 'password' && (
-        <button type="button" onClick={() => onToggleShow(field.key)}
+        <button aria-label={buttonLabel('publicComp.toggleVisibility')} type="button" onClick={() => onToggleShow(field.key)}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 transition-colors">
           {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
@@ -314,7 +315,7 @@ export default function AdminModelConfigPage() {
     setTestResult(null);
     setMessage(null);
     try {
-      const res: any = await aiService.modelConfig.test(modelType);
+      const res = await aiService.modelConfig.test(modelType);
       setTestResult(res);
     } catch (e: any) {
       // 透出服务端/代理返回的真实错误（如 401 detail、上游 HTTP 503 等），避免只显示无信息量的“请求失败”

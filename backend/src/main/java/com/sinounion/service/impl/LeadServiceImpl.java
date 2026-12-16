@@ -5,6 +5,10 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sinounion.common.BusinessException;
 import com.sinounion.entity.Lead;
+import com.sinounion.entity.User;
+import com.sinounion.mapper.UserMapper;
+import com.sinounion.security.LeadAccess;
+import java.util.Collections;
 import com.sinounion.entity.LeadActivity;
 import com.sinounion.mapper.LeadActivityMapper;
 import com.sinounion.mapper.LeadMapper;
@@ -12,15 +16,11 @@ import com.sinounion.service.LeadService;
 import com.sinounion.vo.DuplicateGroupVO;
 import com.sinounion.vo.LeadFilterOptionsVO;
 import lombok.RequiredArgsConstructor;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.servlet.http.HttpServletResponse;
-import java.net.URLEncoder;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -34,6 +34,21 @@ public class LeadServiceImpl implements LeadService {
 
     private final LeadMapper leadMapper;
     private final LeadActivityMapper activityMapper;
+    private final LeadAccess access;
+    private final UserMapper users;
+
+    private QueryWrapper<Lead> filterScope() {
+        Long owner = access.owner();
+        return new QueryWrapper<Lead>().eq(owner != null, "assigned_to", owner);
+    }
+
+    // All writers take the same row locks in ascending order. A mixed batch never partly succeeds.
+    private void lockVisible(List<Long> ids) {
+        if (ids == null || ids.isEmpty() || ids.contains(null)) throw new BusinessException(400, "请选择线索");
+        List<Lead> rows = leadMapper.selectList(access.scope().select(Lead::getId)
+                .in(Lead::getId, ids).orderByAsc(Lead::getId).last("FOR UPDATE"));
+        if (rows.size() != ids.size()) throw new BusinessException(404, "线索不存在或不可访问");
+    }
 
     @Override
     public Lead createLead(Lead lead) {
@@ -45,16 +60,27 @@ public class LeadServiceImpl implements LeadService {
     }
 
     @Override
+    @Transactional
     public Lead updateLead(Long id, Lead lead) {
+        lockVisible(Collections.singletonList(id));
+        if (lead.getAssignedTo() != null && !lead.getAssignedTo().equals(getLeadById(id).getAssignedTo())) {
+            throw new BusinessException(403, "请使用分配操作");
+        }
+        lead.setAssignedTo(null);
+        lead.setActionType(null);
+        lead.setResourceTitle(null);
+        lead.setCreatedAt(null);
         lead.setId(id);
         lead.setScore(LeadScoreCalculator.calculateScore(lead));
         leadMapper.updateById(lead);
-        return lead;
+        return getLeadById(id);
     }
 
     @Override
     public Lead getLeadById(Long id) {
-        return leadMapper.selectById(id);
+        Lead row = leadMapper.selectOne(access.scope().eq(Lead::getId, id));
+        if (row == null) throw new BusinessException(404, "线索不存在或不可访问");
+        return row;
     }
 
     @Override
@@ -68,6 +94,13 @@ public class LeadServiceImpl implements LeadService {
     }
 
     @Override
+    public String lockPublishedTitle(Long id) {
+        String title = leadMapper.lockPublishedTitle(id);
+        if (title == null) throw new BusinessException(404, "内容不可用");
+        return title;
+    }
+
+    @Override
     public Lead getLeadBySourcePageUnhandled(String sourcePage, String ip, String phone, String email) {
         return leadMapper.findDuplicateBySourcePageUnhandled(sourcePage, ip, phone, email);
     }
@@ -76,7 +109,7 @@ public class LeadServiceImpl implements LeadService {
     public Page<Lead> getLeads(int page, int size, String status, String keyword, String sortBy, String sortOrder,
                                String startDate, String endDate, String name, String company, String phone,
                                String sourcePage, String ipAddress, String location) {
-        LambdaQueryWrapper<Lead> wrapper = new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<Lead> wrapper = access.scope();
         if (hasText(status)) {
             wrapper.eq(Lead::getStatus, status);
         }
@@ -123,7 +156,7 @@ public class LeadServiceImpl implements LeadService {
             wrapper.ge(Lead::getCreatedAt, LocalDate.parse(startDate).atStartOfDay());
         }
         if (hasText(endDate)) {
-            wrapper.le(Lead::getCreatedAt, LocalDate.parse(endDate).plusDays(1).atStartOfDay());
+            wrapper.lt(Lead::getCreatedAt, LocalDate.parse(endDate).plusDays(1).atStartOfDay());
         }
         if (sortBy != null && !sortBy.isEmpty()) {
             boolean asc = !"desc".equalsIgnoreCase(sortOrder);
@@ -138,6 +171,7 @@ public class LeadServiceImpl implements LeadService {
         } else {
             wrapper.orderByDesc(Lead::getCreatedAt);
         }
+        wrapper.orderByDesc(Lead::getId);
         return leadMapper.selectPage(new Page<>(page, size), wrapper);
     }
 
@@ -154,7 +188,7 @@ public class LeadServiceImpl implements LeadService {
     }
 
     private List<String> distinctValues(String column) {
-        return leadMapper.selectObjs(new QueryWrapper<Lead>()
+        return leadMapper.selectObjs(filterScope()
                 .select("DISTINCT " + column)
                 .isNotNull(column)
                 .orderByAsc(column))
@@ -166,9 +200,9 @@ public class LeadServiceImpl implements LeadService {
     }
 
     private List<String> distinctLocations() {
-        return leadMapper.selectObjs(new QueryWrapper<Lead>()
+        return leadMapper.selectObjs(filterScope()
                 .select("DISTINCT TRIM(CONCAT_WS(' ', country, province, city)) AS location")
-                .apply("country IS NOT NULL OR province IS NOT NULL OR city IS NOT NULL")
+                .apply("(country IS NOT NULL OR province IS NOT NULL OR city IS NOT NULL)")
                 .orderByAsc("location"))
                 .stream()
                 .filter(Objects::nonNull)
@@ -182,185 +216,141 @@ public class LeadServiceImpl implements LeadService {
     }
 
     @Override
+    @Transactional
     public void assignLead(Long leadId, Long userId) {
-        Lead lead = leadMapper.selectById(leadId);
+        access.requireAdmin();
+        User target = users.selectById(userId);
+        if (target == null || !Integer.valueOf(1).equals(target.getStatus())
+                || !"INTERNAL".equals(target.getUserType()) || !"SALES".equals(target.getRole())) {
+            throw new BusinessException(400, "请选择在用销售账号");
+        }
+        lockVisible(Collections.singletonList(leadId));
+        Lead lead = getLeadById(leadId);
         lead.setAssignedTo(userId);
         lead.setStatus("contacted");
         leadMapper.updateById(lead);
     }
 
     @Override
+    @Transactional
     public void updateLeadStatus(Long leadId, String status) {
-        Lead lead = leadMapper.selectById(leadId);
+        lockVisible(Collections.singletonList(leadId));
+        Lead lead = getLeadById(leadId);
         lead.setStatus(status);
         leadMapper.updateById(lead);
     }
 
     @Override
+    @Transactional
     public void deleteLead(Long id) {
+        lockVisible(Collections.singletonList(id));
         leadMapper.deleteById(id);
     }
 
     @Override
+    @Transactional
     public void batchUpdateStatus(List<Long> ids, String status) {
+        lockVisible(ids);
         Lead update = new Lead();
         update.setStatus(status);
-        LambdaQueryWrapper<Lead> wrapper = new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<Lead> wrapper = access.scope();
         wrapper.in(Lead::getId, ids);
         leadMapper.update(update, wrapper);
     }
 
     @Override
+    @Transactional
     public void batchDelete(List<Long> ids) {
+        lockVisible(ids);
         leadMapper.deleteBatchIds(ids);
     }
 
     @Override
+    @Transactional
     public void addLeadActivity(Long leadId, LeadActivity activity) {
+        lockVisible(Collections.singletonList(leadId));
+        if (!hasText(activity.getContent()) || activity.getContent().length() > 2000) {
+            throw new BusinessException(400, "请填写 1 至 2000 字的跟进内容");
+        }
+        activity.setContent(activity.getContent().trim());
+        if (!hasText(activity.getActivityType())) activity.setActivityType("note");
+        activity.setId(null);
+        activity.setCreatedAt(null);
+        activity.setOperatorId(access.actorId());
         activity.setLeadId(leadId);
-        activityMapper.insert(activity);
+        if (activityMapper.insert(activity) != 1) {
+            throw new BusinessException(500, "跟进记录保存失败");
+        }
+        // Only first contact advances the stage. Keep ownership and later stages intact.
+        Lead change = new Lead();
+        change.setStatus("contacted");
+        leadMapper.update(change, access.scope().eq(Lead::getId, leadId).eq(Lead::getStatus, "new"));
     }
 
     @Override
+    @Transactional
     public List<LeadActivity> getLeadActivities(Long leadId) {
+        lockVisible(Collections.singletonList(leadId));
         return activityMapper.findByLeadId(leadId);
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public void exportLeads(String ids, String status, String startDate, String endDate, String keyword, String sortBy, String sortOrder, HttpServletResponse response) {
-        try {
-            Workbook workbook = new XSSFWorkbook();
-            Sheet sheet = workbook.createSheet("线索数据");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerStyle.setFont(headerFont);
-            setBorder(headerStyle, BorderStyle.THIN);
-            headerStyle.setFillForegroundColor(IndexedColors.GREY_50_PERCENT.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerFont.setColor(IndexedColors.BLACK.getIndex());
-
-            CellStyle oddStyle = workbook.createCellStyle();
-            setBorder(oddStyle, BorderStyle.THIN);
-
-            CellStyle evenStyle = workbook.createCellStyle();
-            setBorder(evenStyle, BorderStyle.THIN);
-            evenStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            evenStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-
-            Row headerRow = sheet.createRow(0);
-            String[] headers = {"姓名", "公司", "手机", "邮箱", "来源", "来源页面", "IP", "国家", "省份", "城市", "关注领域", "需求描述", "企业类型", "业务方向", "项目需求", "项目时间线", "评分", "状态", "跟进备注", "创建时间", "更新时间"};
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            LambdaQueryWrapper<Lead> wrapper = new LambdaQueryWrapper<>();
-            if (ids != null && !ids.isEmpty()) {
-                List<Long> idList = Arrays.stream(ids.split(","))
-                        .map(String::trim)
-                        .map(Long::parseLong)
-                        .collect(Collectors.toList());
-                wrapper.in(Lead::getId, idList);
-            }
-            if (status != null && !status.isEmpty()) {
-                wrapper.eq(Lead::getStatus, status);
-            }
-            if (keyword != null && !keyword.isEmpty()) {
-wrapper.and(w -> w.like(Lead::getName, keyword)
-                    .or().like(Lead::getCompany, keyword)
-                    .or().like(Lead::getPhone, keyword)
-                    .or().like(Lead::getEmail, keyword)
-                    .or().like(Lead::getIpAddress, keyword)
-                    .or().like(Lead::getCountry, keyword)
-                    .or().like(Lead::getCity, keyword));
-            }
-            if (startDate != null && !startDate.isEmpty()) {
-                wrapper.ge(Lead::getCreatedAt, LocalDate.parse(startDate).atStartOfDay());
-            }
-            if (endDate != null && !endDate.isEmpty()) {
-                wrapper.le(Lead::getCreatedAt, LocalDate.parse(endDate).plusDays(1).atStartOfDay());
-            }
-            if (sortBy != null && !sortBy.isEmpty()) {
-                boolean asc = !"desc".equalsIgnoreCase(sortOrder);
-                if ("name".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getName);
-                else if ("company".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getCompany);
-                else if ("phone".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getPhone);
-                else if ("source".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getSource);
-                else if ("score".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getScore);
-                else if ("status".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getStatus);
-                else if ("createdAt".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getCreatedAt);
-            }
-            List<Lead> leads = leadMapper.selectList(wrapper);
-
-            int rowNum = 1;
-            for (Lead lead : leads) {
-                Row row = sheet.createRow(rowNum);
-                CellStyle dataStyle = rowNum % 2 == 0 ? evenStyle : oddStyle;
-                row.createCell(0).setCellValue(lead.getName());
-                row.createCell(1).setCellValue(lead.getCompany() != null ? lead.getCompany() : "");
-                row.createCell(2).setCellValue(lead.getPhone());
-                row.createCell(3).setCellValue(lead.getEmail() != null ? lead.getEmail() : "");
-                row.createCell(4).setCellValue(lead.getSource() != null ? lead.getSource() : "");
-                row.createCell(5).setCellValue(lead.getSourcePage() != null ? lead.getSourcePage() : "");
-                row.createCell(6).setCellValue(lead.getIpAddress() != null ? lead.getIpAddress() : "");
-                row.createCell(7).setCellValue(lead.getCountry() != null ? lead.getCountry() : "");
-                row.createCell(8).setCellValue(lead.getProvince() != null ? lead.getProvince() : "");
-                row.createCell(9).setCellValue(lead.getCity() != null ? lead.getCity() : "");
-                row.createCell(10).setCellValue(lead.getInterestArea() != null ? lead.getInterestArea() : "");
-                row.createCell(11).setCellValue(lead.getRequirement() != null ? lead.getRequirement() : "");
-                row.createCell(12).setCellValue(lead.getEnterpriseType() != null ? lead.getEnterpriseType() : "");
-                row.createCell(13).setCellValue(lead.getBusinessDirection() != null ? lead.getBusinessDirection() : "");
-                row.createCell(14).setCellValue(lead.getProjectRequirement() != null ? lead.getProjectRequirement() : "");
-                row.createCell(15).setCellValue(lead.getProjectTimeline() != null ? lead.getProjectTimeline() : "");
-                row.createCell(16).setCellValue(lead.getScore() != null ? lead.getScore() : 0);
-                row.createCell(17).setCellValue(statusToChinese(lead.getStatus()));
-                row.createCell(18).setCellValue(lead.getFollowUpNote() != null ? lead.getFollowUpNote() : "");
-                row.createCell(19).setCellValue(lead.getCreatedAt() != null ? lead.getCreatedAt().toString() : "");
-                row.createCell(20).setCellValue(lead.getUpdatedAt() != null ? lead.getUpdatedAt().toString() : "");
-                for (int i = 0; i < 21; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-                rowNum++;
-            }
-
-            String fileName = URLEncoder.encode("leads_" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd")) + ".xlsx", "UTF-8");
-            response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-            response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + fileName);
-            workbook.write(response.getOutputStream());
-            workbook.close();
-        } catch (Exception e) {
-            throw new RuntimeException("导出线索失败", e);
+        access.owner();
+        LambdaQueryWrapper<Lead> wrapper = access.scope();
+        if (ids != null && !ids.isEmpty()) {
+            List<Long> idList = Arrays.stream(ids.split(","))
+                    .map(String::trim)
+                    .map(Long::parseLong)
+                    .collect(Collectors.toList());
+            wrapper.in(Lead::getId, idList);
         }
-    }
-
-    private String statusToChinese(String status) {
-        if (status == null) return "";
-        switch (status) {
-            case "new": return "待跟进";
-            case "contacted": return "已联系";
-            case "qualified": return "有意向";
-            case "quoted": return "已报价";
-            case "closed": return "已成交";
-            case "invalid": return "无效线索";
-            default: return status;
+        if (status != null && !status.isEmpty()) {
+            wrapper.eq(Lead::getStatus, status);
         }
-    }
+        if (keyword != null && !keyword.isEmpty()) {
+            wrapper.and(w -> w.like(Lead::getName, keyword)
+                .or().like(Lead::getCompany, keyword)
+                .or().like(Lead::getPhone, keyword)
+                .or().like(Lead::getEmail, keyword)
+                .or().like(Lead::getIpAddress, keyword)
+                .or().like(Lead::getCountry, keyword)
+                .or().like(Lead::getCity, keyword));
+        }
+        if (startDate != null && !startDate.isEmpty()) {
+            wrapper.ge(Lead::getCreatedAt, LocalDate.parse(startDate).atStartOfDay());
+        }
+        if (endDate != null && !endDate.isEmpty()) {
+            wrapper.lt(Lead::getCreatedAt, LocalDate.parse(endDate).plusDays(1).atStartOfDay());
+        }
+        if (sortBy != null && !sortBy.isEmpty()) {
+            boolean asc = !"desc".equalsIgnoreCase(sortOrder);
+            if ("name".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getName);
+            else if ("company".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getCompany);
+            else if ("phone".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getPhone);
+            else if ("source".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getSource);
+            else if ("score".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getScore);
+            else if ("status".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getStatus);
+            else if ("createdAt".equals(sortBy)) wrapper.orderBy(true, asc, Lead::getCreatedAt);
+        }
+        if (!hasText(sortBy)) wrapper.orderByDesc(Lead::getCreatedAt);
+        wrapper.orderByDesc(Lead::getId);
+        List<Lead> leads = leadMapper.selectList(wrapper);
 
-    private void setBorder(CellStyle style, BorderStyle border) {
-        style.setBorderTop(border);
-        style.setBorderBottom(border);
-        style.setBorderLeft(border);
-        style.setBorderRight(border);
+        LeadWorkbook.write(leads, idsForPage -> activityMapper.selectList(new LambdaQueryWrapper<LeadActivity>()
+                        .in(LeadActivity::getLeadId, idsForPage)
+                        .orderByDesc(LeadActivity::getCreatedAt, LeadActivity::getId)), response);
     }
 
     @Override
+    @Transactional
     public Lead createLeadFromVisitor(String visitorId, String sourcePage, String interestArea, String metadata) {
         // Check if we already have a lead with this visitorId (stored in metadata or requirement field)
         LambdaQueryWrapper<Lead> existingQuery = new LambdaQueryWrapper<Lead>()
-                .like(Lead::getRequirement, "%visitorId:" + visitorId + "%");
+                .eq(Lead::getSource, "page_click")
+                .apply("split_part(requirement, '|', 1) = {0}", "visitorId:" + visitorId)
+                .orderByDesc(Lead::getId).last("LIMIT 1 FOR UPDATE");
         Lead existing = leadMapper.selectOne(existingQuery);
         if (existing != null) {
             // Update existing lead with latest interest area and page
@@ -373,6 +363,7 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
         }
 
         Lead lead = new Lead();
+        lead.setActionType("page_click");
         lead.setSource("page_click");
         lead.setSourcePage(sourcePage);
         lead.setInterestArea(interestArea);
@@ -384,9 +375,10 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
     }
 
     @Override
+    @Transactional
     public void updateLeadIp(Long id, String ipAddress, String country, String province, String city) {
         if (id == null) return;
-        Lead lead = leadMapper.selectById(id);
+        Lead lead = leadMapper.selectOne(new LambdaQueryWrapper<Lead>().eq(Lead::getId, id).last("FOR UPDATE"));
         if (lead == null) return;
         if (lead.getIpAddress() == null || lead.getIpAddress().isEmpty()) {
             lead.setIpAddress(ipAddress);
@@ -407,11 +399,11 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
     public List<DuplicateGroupVO> getDuplicateGroups(String condition) {
         List<String> keys;
         if ("phone".equals(condition)) {
-            keys = leadMapper.findDuplicatePhones();
+            keys = leadMapper.findDuplicatePhones(access.owner());
         } else if ("name".equals(condition)) {
-            keys = leadMapper.findDuplicateNames();
+            keys = leadMapper.findDuplicateNames(access.owner());
         } else if ("company".equals(condition)) {
-            keys = leadMapper.findDuplicateCompanies();
+            keys = leadMapper.findDuplicateCompanies(access.owner());
         } else {
             throw new BusinessException(400, "无效的查重条件");
         }
@@ -419,7 +411,7 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
         List<DuplicateGroupVO> groups = new ArrayList<>();
         for (String key : keys) {
             if (groups.size() >= 100) break;
-            LambdaQueryWrapper<Lead> wrapper = new LambdaQueryWrapper<>();
+            LambdaQueryWrapper<Lead> wrapper = access.scope();
             if ("phone".equals(condition)) wrapper.eq(Lead::getPhone, key);
             else if ("name".equals(condition)) wrapper.eq(Lead::getName, key);
             else wrapper.eq(Lead::getCompany, key);
@@ -441,6 +433,9 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
         if (mergedIds == null || mergedIds.isEmpty()) throw new BusinessException(400, "请至少选择一条要合并的线索");
         if (mergedIds.contains(primaryId)) throw new BusinessException(400, "主线索不能包含在合并列表中");
 
+        List<Long> batch = new ArrayList<>(mergedIds);
+        batch.add(primaryId);
+        lockVisible(batch);
         Lead primary = leadMapper.selectById(primaryId);
         if (primary == null) throw new BusinessException(400, "主线索不存在");
 
@@ -461,6 +456,9 @@ wrapper.and(w -> w.like(Lead::getName, keyword)
             if (isBlank(primary.getCountry())) primary.setCountry(m.getCountry());
             if (isBlank(primary.getProvince())) primary.setProvince(m.getProvince());
             if (isBlank(primary.getCity())) primary.setCity(m.getCity());
+            if (isBlank(primary.getJobTitle())) primary.setJobTitle(m.getJobTitle());
+            if (isBlank(primary.getResourceTitle())) primary.setResourceTitle(m.getResourceTitle());
+            if (isBlank(primary.getActionType())) primary.setActionType(m.getActionType());
             if (isBlank(primary.getInterestArea())) primary.setInterestArea(m.getInterestArea());
             if (isBlank(primary.getRequirement())) primary.setRequirement(m.getRequirement());
             if (isBlank(primary.getEnterpriseType())) primary.setEnterpriseType(m.getEnterpriseType());

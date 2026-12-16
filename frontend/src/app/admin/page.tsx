@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
 import type { DashboardStats, TrendPoint, HourlyPoint, ActivityPoint } from '@/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import OverviewCards, { OverviewCardData } from './_dashboard/OverviewCards';
 import TrafficChart from './_dashboard/TrafficChart';
+import SourceReport from './_dashboard/SourceReport';
 import GeoDistributionMap from './_dashboard/GeoDistributionMap';
 import TrafficSourceChart from './_dashboard/TrafficSourceChart';
 import TopPagesTable from './_dashboard/TopPagesTable';
@@ -15,8 +16,11 @@ interface LinePoint { date: string; pv: number; uv: number; leads: number; downl
 
 type ActivityMap = Map<string, ActivityPoint>;
 
-const safe = <T,>(p: Promise<any>, fallback: T): Promise<T> =>
-  p.then(r => r.data as T).catch(() => fallback);
+const read = async <T,>(request: Promise<{code: number; data?: T}>): Promise<T> => {
+  const response = await request;
+  if (response.code !== 200 || response.data == null) throw new Error('Statistics unavailable');
+  return response.data;
+};
 
 const buildHourly = (h: HourlyPoint[], act: ActivityMap): LinePoint[] => {
   const byHour = new Map(h.map(d => [Number(d.hour), d]));
@@ -63,37 +67,48 @@ export default function AdminDashboard() {
   const [sourcePageData, setSourcePageData] = useState<{ userId: number; username: string; realName?: string; visitCount: number }[]>([]);
   const [topPages, setTopPages] = useState<{ pageUrl: string; pageType: string; viewCount: number; maxCount: number; avgDuration: number }[]>([]);
 
-  const fetchTraffic = useCallback(async (range: string) => {
-    const activity = await safe<ActivityPoint[]>(adminApi.stats.activityTrend(range), []);
-    const act: ActivityMap = new Map(activity.map(a => [a.key, a]));
-
-    if (range === 'today' || range === 'yesterday') {
-      const h = await safe<HourlyPoint[]>(
-        range === 'today' ? adminApi.stats.hourlyDistribution() : adminApi.stats.hourlyDistributionYesterday(),
-        []
-      );
-      setTrafficData(buildHourly(h, act));
-      return;
-    }
-    if (range === '7d') {
-      const w = await safe<TrendPoint[]>(adminApi.stats.weeklyTrend(), []);
-      setTrafficData(buildDaily(w, act));
-      return;
-    }
-    if (range === '30d') {
-      const m = await safe<TrendPoint[]>(adminApi.stats.trafficTrend30d(), []);
-      setTrafficData(buildDaily(m, act));
-      return;
-    }
-    setTrafficData([]);
-  }, []);
+  const [totalUv, setTotalUv] = useState(0);
+  const [trafficLoading, setTrafficLoading] = useState(true);
+  const [trafficError, setTrafficError] = useState(false);
+  const [dashboardError, setDashboardError] = useState(false);
+  const [attempt, retry] = useState(0);
+  const error = <p role="alert" className="mb-4 rounded-md bg-amber-50 p-4 text-sm">
+    {t('admin.ui.dashboard.reportError')}
+    <button className="ml-3 underline" onClick={() => retry(n => n + 1)}>{t('publicComp.retry')}</button>
+  </p>;
 
   useEffect(() => {
+    let active = true;
+    const stats = adminApi.stats;
+    setTrafficLoading(true);
+    setTrafficError(false);
+    const hourly = trafficRange === 'today' || trafficRange === 'yesterday';
+    const series = hourly
+      ? read(trafficRange === 'today' ? stats.hourlyDistribution() : stats.hourlyDistributionYesterday())
+      : read(trafficRange === '7d' ? stats.weeklyTrend() : stats.trafficTrend30d());
+    Promise.all([read(stats.activityTrend(trafficRange)), read(stats.uniqueVisitors(trafficRange)), series])
+      .then(([activity, uv, points]) => {
+        if (!active) return;
+        const act: ActivityMap = new Map(activity.map(a => [a.key, a]));
+        setTotalUv(uv);
+        setTrafficData(hourly ? buildHourly(points as HourlyPoint[], act) : buildDaily(points as TrendPoint[], act));
+      })
+      .catch(() => { if (active) setTrafficError(true); })
+      .finally(() => { if (active) setTrafficLoading(false); });
+    return () => { active = false; };
+  }, [trafficRange, attempt]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setDashboardError(false);
     const load = async () => {
       const [s, srcPages] = await Promise.all([
-        safe<DashboardStats | null>(adminApi.stats.dashboard(), null),
-        safe<any[]>(adminApi.stats.pageUrlDistribution(), []),
+        read<DashboardStats>(adminApi.stats.dashboard()),
+        read(adminApi.stats.pageUrlDistribution()),
       ]);
+      if (!active) return;
+      setTopPages([]);
 
       const n = (v?: number) => (v || 0).toLocaleString();
 
@@ -131,16 +146,11 @@ export default function AdminDashboard() {
         );
       }
 
-      await fetchTraffic('7d');
-      setLoading(false);
     };
-    load();
-  }, [fetchTraffic, t]);
-
-  const handleRangeChange = useCallback((range: string) => {
-    setTrafficRange(range);
-    fetchTraffic(range);
-  }, [fetchTraffic]);
+    load().catch(() => { if (active) setDashboardError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt, t]);
 
   if (loading) {
     return (
@@ -174,13 +184,15 @@ export default function AdminDashboard() {
         <h1 className="text-lg font-semibold text-gray-900">{t('admin.ui.dashboard.title')}</h1>
         <p className="text-sm text-gray-400 mt-0.5">{t('admin.ui.dashboard.subtitle')}</p>
       </div>
-      <OverviewCards data={cards} />
-      <TrafficChart data={trafficData} range={trafficRange} onRangeChange={handleRangeChange} loading={false} />
+      {dashboardError ? error : <OverviewCards data={cards} />}
+      {trafficError ? error : <TrafficChart data={trafficData} totalUv={totalUv} range={trafficRange}
+        onRangeChange={setTrafficRange} loading={trafficLoading} />}
       <GeoDistributionMap />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <SourceReport />
+      {!dashboardError && <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <TopPagesTable data={topPages} loading={false} />
         <TrafficSourceChart data={sourcePageData} loading={false} />
-      </div>
+      </div>}
       <div className="mt-6">
         <LeadPipeline />
       </div>

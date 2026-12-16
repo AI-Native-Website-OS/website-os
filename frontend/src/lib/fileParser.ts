@@ -1,4 +1,3 @@
-import * as mammoth from 'mammoth';
 import { t } from '@/i18n/translate';
 
 export interface ParsedFileResult {
@@ -24,6 +23,7 @@ export async function parseDocumentFile(file: File): Promise<ParsedFileResult> {
   if (ext === 'docx') {
     try {
       const buf = await file.arrayBuffer();
+      const mammoth = await import('mammoth');
       const result = await mammoth.extractRawText({ arrayBuffer: buf });
       const text = (result.value || '').replace(/\r\n/g, '\n').trim();
       if (text) return { textContent: text };

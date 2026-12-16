@@ -81,7 +81,7 @@ export default function Footer() {
     handleModulesChanged();
     window.addEventListener('core-modules-changed', handleModulesChanged);
     return () => window.removeEventListener('core-modules-changed', handleModulesChanged);
-  }, []);
+  }, [t]);
 
   const year = new Date().getFullYear();
   const companyName = footer?.extra?.find((it) => it.label === '公司名称' || /company\s*name/i.test(it.label || ''))?.value

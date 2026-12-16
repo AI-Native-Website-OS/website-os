@@ -32,7 +32,9 @@ public class FaqController {
     @Operation(summary = "获取FAQ详情")
     @GetMapping("/{id}")
     public Result<Faq> getFaq(@PathVariable Long id) {
-        return Result.success(faqService.getFaqById(id));
+        Faq faq=faqService.getFaqById(id);
+        if (faq==null || !Integer.valueOf(1).equals(faq.getStatus())) return Result.error(404,"问答不存在");
+        return Result.success(faq);
     }
 
     @Operation(summary = "按分类获取FAQ")

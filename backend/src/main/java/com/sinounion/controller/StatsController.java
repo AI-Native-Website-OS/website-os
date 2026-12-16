@@ -50,7 +50,7 @@ public class StatsController {
         }
         // 归属地以服务端解析的真实客户端 IP 为准，不信任前端传值（与线索提交复用同一解析器）
         String clientIp = clientIpResolver.resolve(request);
-        String[] location = ipLocationService.lookup(clientIp);
+        String[] location = ipLocationService.lookupClient(clientIp);
         statsService.recordPageView(pageType, pageId, userId, pageUrl, visitorId, clientIp, userAgent, referer,
                 location[0], location[1], location[2]);
         return Result.success("记录成功");
@@ -74,6 +74,7 @@ public class StatsController {
             @RequestParam(required = false) String targetType,
             @RequestParam(required = false) Long targetId,
             @RequestParam(required = false) String metadata) {
+        if ("whitepaper".equals(targetType)) return Result.error(400, "资料下载由服务端计数");
         statsService.recordBehavior(visitorId, behaviorType, targetType, targetId, metadata);
         return Result.success("记录成功");
     }

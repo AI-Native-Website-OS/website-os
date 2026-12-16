@@ -1,4 +1,9 @@
 server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+    include-exception: false
   # 监听地址：由 BACKEND_HOST 控制（0.0.0.0=所有网卡）
   address: ${BACKEND_HOST:0.0.0.0}
   port: ${BACKEND_PORT:8080}
@@ -36,7 +41,7 @@ spring:
     multipart:
       # 上传大小限制（与文档上传上限一致：20MB）
       max-file-size: 20MB
-      max-request-size: 20MB
+      max-request-size: 21MB
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
@@ -56,8 +61,8 @@ mybatis-plus:
 
 # JWT配置（签名密钥由 system_secrets 表启动时自动生成，见 SystemSecretService）
 jwt:
-  # access token 有效期，单位为毫秒（JwtUtils 中 new Date(now + expiration)）；默认 24 小时
-  expiration: 86400000
+  # access token 有效期，单位为毫秒（JwtUtils 中 new Date(now + expiration)）；默认 15 分钟
+  expiration: 900000
   # refresh token 有效期，单位为毫秒；默认 7 天
   refresh-expiration: 604800000
 
@@ -122,3 +127,10 @@ logging:
   level:
     com.sinounion: INFO
     org.springframework: INFO
+
+management:
+  endpoints:
+    enabled-by-default: false
+    web:
+      exposure:
+        exclude: "*"

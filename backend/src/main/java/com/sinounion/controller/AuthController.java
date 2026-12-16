@@ -2,7 +2,8 @@ package com.sinounion.controller;
 
 import com.sinounion.common.Result;
 import com.sinounion.dto.LoginDTO;
-import com.sinounion.dto.RefreshDTO;
+import com.sinounion.security.BrowserSession;
+import javax.servlet.http.HttpServletResponse;
 import com.sinounion.dto.RegisterDTO;
 import com.sinounion.dto.SendSmsCodeDTO;
 import com.sinounion.dto.SmsLoginDTO;
@@ -17,7 +18,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
@@ -33,16 +33,19 @@ public class AuthController {
     private final LoginRateLimiter loginRateLimiter;
     private final SmsService smsService;
     private final JwtUtils jwtUtils;
+    private final BrowserSession sessions;
 
     @Operation(summary = "用户登录")
     @PostMapping("/login")
-    public Result<LoginVO> login(@Valid @RequestBody LoginDTO dto, HttpServletRequest request) {
+    public Result<LoginVO> login(@Valid @RequestBody LoginDTO dto, HttpServletRequest request,
+                                 HttpServletResponse response) {
         if (loginRateLimiter.isBlocked(dto.getUsername(), request)) {
             return Result.error(429, "登录尝试过于频繁，请15分钟后再试");
         }
         try {
             LoginVO loginVO = userService.login(dto);
             loginRateLimiter.resetSuccess(dto.getUsername(), request);
+            sessions.issue(loginVO, request, response);
             return Result.success(loginVO);
         } catch (Exception e) {
             loginRateLimiter.recordFailure(dto.getUsername(), request);
@@ -74,17 +77,19 @@ public class AuthController {
 
     @Operation(summary = "手机号验证码登录")
     @PostMapping("/login-by-code")
-    public Result<LoginVO> loginByCode(@Valid @RequestBody SmsLoginDTO dto) {
-        return Result.success(userService.loginByCode(dto));
+    public Result<LoginVO> loginByCode(@Valid @RequestBody SmsLoginDTO dto, HttpServletRequest request,
+                                       HttpServletResponse response) {
+        LoginVO result = userService.loginByCode(dto);
+        sessions.issue(result, request, response);
+        return Result.success(result);
     }
 
     @Operation(summary = "刷新令牌（access token 过期后静默续期）")
     @PostMapping("/refresh")
-    public Result<LoginVO> refresh(@Valid @RequestBody RefreshDTO dto) {
-        String refreshToken = dto.getRefreshToken();
-        if (!StringUtils.hasText(refreshToken)
-                || !jwtUtils.validateToken(refreshToken)
-                || !"refresh".equals(jwtUtils.getClaim(refreshToken, "type"))) {
+    public Result<LoginVO> refresh(HttpServletRequest request, HttpServletResponse response) {
+        String refreshToken = sessions.read(request);
+        response.setHeader("Cache-Control", "no-store");
+        if (!sessions.browserRequest(request) || !sessions.active(refreshToken)) {
             return Result.error(401, "刷新令牌无效或已过期");
         }
         String username = jwtUtils.getUsername(refreshToken);
@@ -99,5 +104,12 @@ public class AuthController {
             return Result.error(401, "密码已修改，请重新登录");
         }
         return Result.success(userService.refresh(refreshToken));
+    }
+
+    @PostMapping("/logout")
+    public Result<Boolean> logout(HttpServletRequest request, HttpServletResponse response) {
+        if (!sessions.browserRequest(request)) return Result.error(403, "请求来源无效");
+        sessions.close(request, response);
+        return Result.success(true);
     }
 }

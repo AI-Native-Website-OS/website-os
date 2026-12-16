@@ -24,6 +24,10 @@ public class Lead {
 
     private String sourcePage;
 
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private Long contentId;
+
     private String ipAddress;
 
     private String country;
@@ -34,7 +38,24 @@ public class Lead {
 
     private String interestArea;
 
+    @javax.validation.constraints.Size(max = 100)
+    private String jobTitle;
+
+    private String actionType;
+
+    private String resourceTitle;
+
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public String getGrade() {
+        if (score == null) return null;
+        return score >= 80 ? "高" : score >= 50 ? "中" : "低";
+    }
+
     private String requirement;
+
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private Boolean summaryConfirmed;
 
     private String enterpriseType;
 

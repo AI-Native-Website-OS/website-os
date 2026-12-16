@@ -1,9 +1,12 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
+import { showToast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
 import { User, PageResult, Role } from '@/types';
 import { Plus, Pencil, Trash2, Search, KeyRound, AlertCircle } from 'lucide-react';
+import Pagination from '@/components/Pagination';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useAuth } from '@/hooks/useAuth';
@@ -27,20 +30,21 @@ export default function AdminUsers() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { loadData(); }, [page]);
   useEffect(() => { adminApi.roles.list().then(res => setRoles(res.data || [])).catch(() => {}); }, []);
+  const search = () => page === 1 ? loadData() : setPage(1);
   const loadData = async () => { setLoading(true); try { const res = await adminApi.users.list({ page, size: 10, keyword: keyword || undefined, role: roleFilter || undefined }); setData(res.data); } catch (err) { console.error(err); } finally { setLoading(false); } };
   const handleDelete = async (id: number) => { if (!(await confirm(t('admin.ui.users.deleteConfirm')))) return; try { await adminApi.users.delete(id); loadData(); } catch (err) { console.error(err); } };
   const [saveError, setSaveError] = useState('');
   const handleSave = async (formData: any) => { setSaveError(''); try { if (editing?.id) await adminApi.users.update(editing.id, formData); else await adminApi.users.create(formData); setShowForm(false); setEditing(null); setSaveError(''); loadData(); } catch (err: any) { setSaveError(err?.message || (err?.response?.data?.message || t('admin.ui.users.saveFail'))); console.error(err); } };
-  const handleResetPassword = async () => { if (!showResetPwd || !newPassword) return; try { await adminApi.users.resetPassword(showResetPwd.id, newPassword); setShowResetPwd(null); setNewPassword(''); alert(t('admin.ui.users.resetSuccess')); } catch (err) { console.error(err); } };
+  const handleResetPassword = async () => { if (!showResetPwd || !newPassword) return; try { await adminApi.users.resetPassword(showResetPwd.id, newPassword); setShowResetPwd(null); setNewPassword(''); showToast(t('admin.ui.users.resetSuccess'), 'success'); } catch (err) { console.error(err); } };
   const handleToggleStatus = async (item: User) => { try { await adminApi.users.toggleStatus(item.id); loadData(); } catch (err) { console.error(err); } };
 
   return (
     <div>
       <div className="flex items-center justify-between mb-6"><h1 className="text-2xl font-bold text-gray-900">{t('admin.page.users')}</h1>{isSuperAdmin && <button onClick={() => { setEditing(null); setShowForm(true); }} className="flex items-center gap-2 px-4 py-2 bg-black text-white rounded-lg text-sm hover:bg-gray-800"><Plus className="w-4 h-4" /> {t('admin.ui.users.addUser')}</button>}</div>
       <div className="flex gap-3 mb-4 flex-wrap">
-        <div className="relative flex-1 max-w-sm"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /><input value={keyword} onChange={(e) => setKeyword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadData()} placeholder={t('admin.ui.users.searchPlaceholder')} className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm" /></div>
+        <div className="relative flex-1 max-w-sm"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /><input value={keyword} onChange={(e) => setKeyword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder={t('admin.ui.users.searchPlaceholder')} className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm" /></div>
         <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="px-3 py-2 border border-gray-300 rounded-lg text-sm"><option value="">{t('admin.ui.users.allRoles')}</option>{roles.map(r => <option key={r.code} value={r.code}>{r.name}</option>)}</select>
-        <button onClick={loadData} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.search')}</button>
+        <button onClick={search} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">{t('common.search')}</button>
       </div>
 
       {ConfirmDialog}
@@ -81,9 +85,9 @@ export default function AdminUsers() {
                   <td className="py-3 px-4 text-center">
                     {isSuperAdmin && !isOtherSuperAdmin && (
                       <div className="flex items-center justify-center gap-2">
-                        <button onClick={() => { setEditing(item); setShowForm(true); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
-                        <button onClick={() => { setShowResetPwd(item); setNewPassword(''); }} className="p-1 text-gray-500 hover:text-orange-600"><KeyRound className="w-4 h-4" /></button>
-                        {!isSuperAdminRow && <button onClick={() => handleDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>}
+                        <button aria-label={buttonLabel('publicComp.edit')} onClick={() => { setEditing(item); setShowForm(true); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
+                        <button aria-label={buttonLabel('publicComp.resetPassword')} onClick={() => { setShowResetPwd(item); setNewPassword(''); }} className="p-1 text-gray-500 hover:text-orange-600"><KeyRound className="w-4 h-4" /></button>
+                        {!isSuperAdminRow && <button aria-label={buttonLabel('publicComp.delete')} onClick={() => handleDelete(item.id)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>}
                       </div>
                     )}
                     {isSuperAdmin && isOtherSuperAdmin && <span className="text-xs text-gray-300">-</span>}
@@ -95,7 +99,7 @@ export default function AdminUsers() {
           </tbody>
         </table>
       </div>
-      {data && data.pages > 1 && <div className="flex justify-center gap-2 mt-4">{Array.from({ length: data.pages }, (_, i) => (<button key={i} onClick={() => setPage(i + 1)} className={`px-3 py-1 rounded text-sm ${page === i + 1 ? 'bg-black text-white' : 'border border-gray-300 hover:bg-gray-50'}`}>{i + 1}</button>))}</div>}
+      <Pagination page={page} total={data?.pages ?? 0} busy={loading} onPage={setPage} />
     </div>
   );
 }

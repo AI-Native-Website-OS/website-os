@@ -10,7 +10,7 @@ interface StageItem {
   id: number;
   name: string;
   company?: string;
-  source: string;
+  source?: string;
   score: number;
 }
 
@@ -43,12 +43,35 @@ export default function LeadPipeline() {
   const [stages, setStages] = useState<Stage[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [attempt, retry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [allowed, setAllowed] = useState(false);
+
   useEffect(() => {
-    adminApi.stats.leadPipeline()
-      .then(res => setStages(res.data?.stages || []))
-      .catch(() => setStages([]))
-      .finally(() => setLoading(false));
+    const refresh = () => retry(n => n + 1);
+    window.addEventListener('leads-changed', refresh);
+    return () => window.removeEventListener('leads-changed', refresh);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    adminApi.stats.leadPipeline().then(res => {
+      if (res.code !== 200 || !Array.isArray(res.data?.stages)) throw new Error('Pipeline unavailable');
+      if (active) {
+        setAllowed(res.data.canReadLeads);
+        setStages(res.data.stages);
+      }
+    }).catch(() => { if (active) setFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  if (failed) return <p role="alert" data-report="pipeline" className="rounded-lg bg-amber-50 p-4 text-sm">
+    {t('admin.ui.dashboard.reportError')}
+    <button className="ml-3 underline" onClick={() => retry(n => n + 1)}>{t('publicComp.retry')}</button>
+  </p>;
 
   if (loading) {
     return (
@@ -63,23 +86,24 @@ export default function LeadPipeline() {
     );
   }
 
-  if (stages.length === 0) return null;
+  if (!allowed || stages.length === 0) return null;
 
   const maxCount = Math.max(...stages.map(s => s.count), 1);
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200/80 p-6">
-      <div className="flex items-center justify-between mb-4">
+    <div data-report="pipeline" className="bg-white rounded-lg border border-gray-200/80 p-6">
+      <div className="flex items-center justify-between mb-2">
         <h3 className="text-base font-semibold text-gray-900">{t('admin.ui.dashboard.pipelineTitle')}</h3>
         <Link href="/admin/leads" className="flex items-center gap-0.5 text-xs text-gray-500 hover:text-black transition-colors">
           {t('common.viewAll')} <ChevronRight className="w-3 h-3" />
         </Link>
       </div>
+      <p className="mb-4 text-xs leading-5 text-gray-600">{t('admin.ui.dashboard.pipelineHelp')}</p>
       <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'thin' }}>
         {stages.map(stage => {
           const colors = STAGE_COLORS[stage.status] || STAGE_COLORS.new;
           return (
-            <div key={stage.status} className={`flex-shrink-0 w-52 rounded-lg border ${colors.bg} p-3`}>
+            <div key={stage.status} data-stage={stage.status} className={`flex-shrink-0 w-52 rounded-lg border ${colors.bg} p-3`}>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-1.5">
                   <div className={`w-2 h-2 rounded-full ${colors.dot}`} />
@@ -104,7 +128,9 @@ export default function LeadPipeline() {
                       </div>
                       <div className="flex items-center justify-between mt-0.5">
                         <span className="text-[10px] text-gray-400 truncate max-w-[100px]">{item.company || '-'}</span>
-                        <span className="text-[9px] text-gray-400">{t(TOTAL_LABELS[item.source] || item.source)}</span>
+                        <span className="text-[9px] text-gray-400">{item.source
+                          ? (Object.prototype.hasOwnProperty.call(TOTAL_LABELS, item.source) ? t(TOTAL_LABELS[item.source]) : item.source)
+                          : t('common.unknown')}</span>
                       </div>
                     </div>
                   ))

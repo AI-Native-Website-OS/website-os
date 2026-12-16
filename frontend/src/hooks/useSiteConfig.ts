@@ -44,7 +44,7 @@ function defaultSiteConfig(): SiteConfig {
     copyright: t('libUi.site.copyright'),
     companyName: t('libUi.site.companyName'),
     contactPhone: '010-00000000',
-    contactEmail: 'demo@example.com',
+    contactEmail: '',
     icpNumber: t('libUi.site.icpNumber'),
     icpUrl: 'https://beian.miit.gov.cn/#/Integrated/recordQuery',
     url: '',

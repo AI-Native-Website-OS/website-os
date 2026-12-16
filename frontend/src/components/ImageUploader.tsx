@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useRef, useState, useEffect } from 'react';
 import { Upload, X, ImageIcon, Clock } from 'lucide-react';
@@ -111,11 +112,11 @@ export default function ImageUploader({ value, file, onFileSelect, onChange, aut
             </div>
           )}
           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-md flex items-center justify-center gap-2">
-            <button type="button" onClick={() => inputRef.current?.click()} className="p-1 bg-white rounded-full text-gray-700 hover:text-black">
+            <button aria-label={buttonLabel('publicComp.upload')} type="button" onClick={() => inputRef.current?.click()} className="p-1 bg-white rounded-full text-gray-700 hover:text-black">
               <Upload className="w-4 h-4" />
             </button>
             {!showFallback && (
-              <button type="button" onClick={handleRemove} className="p-1 bg-white rounded-full text-gray-700 hover:text-red-600">
+              <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={handleRemove} className="p-1 bg-white rounded-full text-gray-700 hover:text-red-600">
                 <X className="w-4 h-4" />
               </button>
             )}

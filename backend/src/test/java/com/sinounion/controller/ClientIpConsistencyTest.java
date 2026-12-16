@@ -33,7 +33,7 @@ class ClientIpConsistencyTest {
         IpLocationService ipLocationService = mock(IpLocationService.class);
         UserMapper userMapper = mock(UserMapper.class);
 
-        when(ipLocationService.lookup(anyString())).thenReturn(new String[]{"", "", ""});
+        when(ipLocationService.lookupClient(anyString())).thenReturn(new String[]{"", "", ""});
         when(leadService.getLeadByPhoneAndSource(any(), any())).thenReturn(null);
 
         StatsController statsController = new StatsController(statsService, ipLocationService, resolver);

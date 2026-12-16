@@ -1,4 +1,5 @@
 'use client';
+import { useConfirm } from '@/components/ConfirmDialog';
 
 import { Suspense, useEffect, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
@@ -33,6 +34,7 @@ function Field({ label, value, onChange, placeholder }: { label: string; value: 
 }
 
 function PermManageModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+  const { confirm, ConfirmDialog } = useConfirm();
   const { t } = useI18n();
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [view, setView] = useState<'list' | 'form'>('list');
@@ -80,7 +82,7 @@ function PermManageModal({ open, onClose, onSaved }: { open: boolean; onClose: (
   };
 
   const remove = async (p: Permission) => {
-    if (!window.confirm(t('admin.ui.permissions.deletePermConfirm'))) return;
+    if (!(await confirm(t('admin.ui.permissions.deletePermConfirm')))) return;
     try {
       await adminApi.permissions.delete(p.id);
       onSaved();
@@ -95,6 +97,7 @@ function PermManageModal({ open, onClose, onSaved }: { open: boolean; onClose: (
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      {ConfirmDialog}
       <div className="w-full max-w-lg bg-white rounded-xl p-6 shadow-xl max-h-[80vh] flex flex-col">
         {view === 'list' ? (
           <>
@@ -202,6 +205,7 @@ function RoleModal({ open, editing, onClose, onSaved }: { open: boolean; editing
 }
 
 function PermissionsContent() {
+  const { confirm, ConfirmDialog } = useConfirm();
   const { t } = useI18n();
   const { hasRole } = useAuth();
   const isSuperAdmin = hasRole('SUPER_ADMIN');
@@ -267,7 +271,7 @@ function PermissionsContent() {
   const openEditRole = (r: Role) => { setEditingRole(r); setRoleModalOpen(true); };
 
   const deleteRole = async (r: Role) => {
-    if (!window.confirm(t('admin.ui.permissions.deleteRoleConfirm'))) return;
+    if (!(await confirm(t('admin.ui.permissions.deleteRoleConfirm')))) return;
     try {
       await adminApi.roles.delete(r.code);
       showToast(t('common.saveSuccess'));
@@ -292,6 +296,7 @@ function PermissionsContent() {
 
   return (
     <div>
+      {ConfirmDialog}
       {toast && <div className={`fixed top-4 right-4 px-4 py-2 rounded-lg text-sm z-50 shadow-lg ${toast.type === 'success' ? 'bg-black text-white' : 'bg-red-600 text-white'}`}>{toast.msg}</div>}
 
       <div className="flex items-center justify-between mb-6">

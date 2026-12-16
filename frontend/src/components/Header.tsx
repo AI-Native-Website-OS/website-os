@@ -29,15 +29,6 @@ interface NavItem {
   moduleType?: number;
 }
 
-const navTemplate = (t: (key: string) => string): NavItem[] => [
-  { name: t('publicComp.navHome'), href: '/', key: 'home' },
-  { name: t('publicComp.navProducts'), href: listUrl('products'), key: 'products', children: [] },
-  { name: t('publicComp.navSolutions'), href: listUrl('solutions'), key: 'solutions', children: [] },
-  { name: t('publicComp.navCases'), href: listUrl('cases'), key: 'cases', children: [] },
-  { name: t('publicComp.navResources'), href: listUrl('resources'), key: 'resources', children: [] },
-  { name: t('publicComp.navAbout'), href: '/about', key: 'about' },
-];
-
 interface NavGroupItem {
   name: string;
   href: string;
@@ -214,10 +205,13 @@ async function getHeaderData(force = false): Promise<HeaderData> {
 
 export default function Header() {
   const { t } = useI18n();
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [navigation, setNavigation] = useState<NavItem[]>(() => navTemplate(t));
+  const [navigation, setNavigation] = useState<NavItem[]>(() => [
+    { name: t('publicComp.navHome'), href: '/', key: 'home' },
+  ]);
   const [productGroups, setProductGroups] = useState<NavGroup[]>([]);
   const [solutionGroups, setSolutionGroups] = useState<NavGroup[]>([]);
   const [resourceGroups, setResourceGroups] = useState<NavGroup[]>([]);
@@ -584,7 +578,12 @@ export default function Header() {
             : 'bg-white/0'
         )}
       >
-        <nav className="max-w-[90rem] mx-auto px-6">
+        <nav onKeyDown={event => {
+          if (event.key === 'Escape' && mobileMenuOpen) {
+            setMobileMenuOpen(false);
+            menuTrigger.current?.focus();
+          }
+        }} className="max-w-[90rem] mx-auto px-6">
           <div className="flex justify-between items-center h-16 gap-4">
           <Link href="/" className="flex items-center shrink-0 transition-transform hover:scale-[1.02]">
             <img src={getImageUrl(siteConfig.logo) || '/logo.png'} alt={siteConfig.siteName || t('publicComp.defaultSiteName')} className="h-12 w-auto" />
@@ -693,7 +692,7 @@ export default function Header() {
               </Link>
             )}
             <Link
-              href="/about#contact"
+              href="/about/#contact"
               className="px-5 py-2 text-sm font-medium text-white bg-black rounded-full hover:bg-gray-800 transition-all duration-200 hover:shadow-lg whitespace-nowrap shrink-0"
             >
               {t('common.contact')}
@@ -703,6 +702,10 @@ export default function Header() {
           <button
             type="button"
             className="lg:hidden p-2 -mr-2 rounded-lg hover:bg-gray-100 transition-colors"
+            ref={menuTrigger}
+            aria-label={t(mobileMenuOpen ? 'publicComp.closeMenu' : 'publicComp.openMenu')}
+            aria-expanded={mobileMenuOpen}
+            aria-controls={mobileMenuOpen ? 'mobile-links' : undefined}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
           >
             {mobileMenuOpen ? (
@@ -714,7 +717,7 @@ export default function Header() {
         </div>
 
         {mobileMenuOpen && (
-          <div className="lg:hidden py-4 border-t border-gray-100 animate-fade-in max-h-[calc(100vh-4rem)] overflow-y-auto scrollbar-hide">
+          <div id="mobile-links" className="lg:hidden py-4 border-t border-gray-100 animate-fade-in max-h-[calc(100vh-4rem)] overflow-y-auto scrollbar-hide">
             {navigation.map((item) => (
               <div key={item.key || item.name}>
                 <Link
@@ -765,7 +768,7 @@ export default function Header() {
               ) : (
                 <Link href="/login" className="block text-center py-3 text-gray-600 hover:text-black transition-colors" onClick={closeMobileMenu}>{t('common.login')}</Link>
               )}
-              <Link href="/about#contact" className="block text-center py-3 text-white bg-black rounded-full hover:bg-gray-800 transition-colors" onClick={closeMobileMenu}>{t('common.contact')}</Link>
+              <Link href="/about/#contact" className="block text-center py-3 text-white bg-black rounded-full hover:bg-gray-800 transition-colors" onClick={closeMobileMenu}>{t('common.contact')}</Link>
             </div>
           </div>
         )}

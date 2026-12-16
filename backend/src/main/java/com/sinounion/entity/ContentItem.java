@@ -32,6 +32,9 @@ public class ContentItem {
 
     private String coverScale;
 
+    @TableField(exist = false)
+    private boolean whitepaper;
+
     private String filePath;
 
     private String fileName;

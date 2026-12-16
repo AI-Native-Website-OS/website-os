@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
+import config from '@/config';
+import { restoredAccess, refreshAuthToken } from '@/lib/tokenRefresh';
+import { publicPage, originOnly, eventForm, formBody } from '@/lib/transport';
 import { trackPageDuration } from '@/lib/track';
 import { generateVisitorId } from '@/lib/utils';
 
@@ -56,18 +59,26 @@ export function useTracking(options: UseTrackingOptions = {}) {
 
   // Initialize visitor ID (only on mount)
   useEffect(() => {
-    let vid = localStorage.getItem('visitorId');
-    if (!vid) {
-      vid = generateVisitorId();
-      localStorage.setItem('visitorId', vid);
-    }
-    setVisitorId(vid);
-
-    const storedViews = parseInt(localStorage.getItem(PAGE_VIEW_KEY) || '0', 10);
-    setPageViews(storedViews);
-
-    const storedHistory = JSON.parse(localStorage.getItem(PAGE_HISTORY_KEY) || '[]');
-    setPageHistory(storedHistory);
+    let vid = '';
+    try {
+      vid = localStorage.getItem('visitorId') || '';
+      if (!vid.trim() || vid.length > 100) {
+        vid = generateVisitorId();
+        localStorage.setItem('visitorId', vid);
+      }
+      const count = Number(localStorage.getItem(PAGE_VIEW_KEY));
+      setPageViews(Number.isSafeInteger(count) && count >= 0 ? count : 0);
+      const history = JSON.parse(localStorage.getItem(PAGE_HISTORY_KEY) || '[]');
+      if (Array.isArray(history)) {
+        const cleaned = history.slice(-20).filter(item => typeof item?.pageUrl === 'string').map(item => {
+          const [path, query = ''] = item.pageUrl.split('?');
+          return { ...item, pageUrl: publicPage(path, query) };
+        });
+        setPageHistory(cleaned);
+        localStorage.setItem(PAGE_HISTORY_KEY, JSON.stringify(cleaned));
+      }
+    } catch { /* Storage or a historical value can be unavailable. */ }
+    setVisitorId(vid || generateVisitorId());
   }, []);
 
   // Track page view on mount/route change (pathname or query change)
@@ -75,22 +86,8 @@ export function useTracking(options: UseTrackingOptions = {}) {
     if (!visitorId) return;
 
     const params = new URLSearchParams(search);
-    const effectiveUrl = search ? `${pathname}?${search}` : pathname;
+    const effectiveUrl = publicPage(pathname, search);
     const pageType = inferPageType(pathname, params);
-
-    let pageSlug: string | undefined = params.get('slug') || undefined;
-    if (!pageSlug) {
-      if (pathname.startsWith('/list/')) {
-        const parts = pathname.split('/').filter(Boolean);
-        const detailIdx = parts.indexOf('detail');
-        if (detailIdx !== -1 && parts[detailIdx + 1]) {
-          pageSlug = parts[detailIdx + 1];
-        }
-      } else {
-        const match = pathname.match(/\/(?:products|solutions|cases|articles|resources)\/(.+)/);
-        pageSlug = match ? match[1] : undefined;
-      }
-    }
 
     if (effectiveUrl === lastUrlRef.current) return;
     lastUrlRef.current = effectiveUrl;
@@ -102,11 +99,11 @@ export function useTracking(options: UseTrackingOptions = {}) {
     }
     enterRef.current = { key: effectiveUrl, time: Date.now() };
 
-    recordPageView(pageType, effectiveUrl, pageSlug);
+    void recordPageView(pageType, effectiveUrl, prev?.key || originOnly(document.referrer));
 
     const newCount = pageViews + 1;
     setPageViews(newCount);
-    localStorage.setItem(PAGE_VIEW_KEY, String(newCount));
+
 
     const visit: PageVisit = {
       pageType,
@@ -116,7 +113,10 @@ export function useTracking(options: UseTrackingOptions = {}) {
     };
     const newHistory = [...pageHistory, visit].slice(-20);
     setPageHistory(newHistory);
-    localStorage.setItem(PAGE_HISTORY_KEY, JSON.stringify(newHistory));
+    try {
+      localStorage.setItem(PAGE_VIEW_KEY, String(newCount));
+      localStorage.setItem(PAGE_HISTORY_KEY, JSON.stringify(newHistory));
+    } catch { /* Keep the current in-memory visit. */ }
 
     checkAutoTrigger(pageType, newCount, newHistory);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -152,33 +152,35 @@ export function useTracking(options: UseTrackingOptions = {}) {
     return TOP_PAGE_TYPES[parts[0]] || 'other';
   };
 
-  const recordPageView = useCallback(async (pageType: string, pageUrl: string, pageSlug?: string) => {
-    try {
-      await api.post('/stats/page-view', null, {
-        params: {
-          pageType,
-          pageUrl,
-          visitorId,
-          userAgent: navigator.userAgent,
-          referer: document.referrer || '',
-        },
-      });
-    } catch {
-      // silently fail
+  const recordPageView = useCallback(async (pageType: string, pageUrl: string, referer: string) => {
+    const body = eventForm({ pageType, pageUrl, visitorId, userAgent: navigator.userAgent, referer });
+    let token = await restoredAccess();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(config.api.baseUrl + '/stats/page-view', {
+          method: 'POST', body, keepalive: true,
+          headers: token ? { Authorization: 'Bearer ' + token } : {},
+        });
+        if (response.status === 401 && token && !attempt) {
+          token = await refreshAuthToken().catch(() => '');
+          if (!token) return;
+        } else if (response.status < 500) {
+          return;
+        }
+      } catch { /* One retry below, using the same event identifier. */ }
+      if (!attempt) await new Promise(resolve => setTimeout(resolve, 350));
     }
   }, [visitorId]);
 
   const recordBehavior = useCallback(async (behaviorType: string, targetType?: string, targetId?: number, metadata?: string) => {
     try {
-      await api.post('/stats/behavior', null, {
-        params: {
-          visitorId,
-          behaviorType,
-          targetType,
-          targetId,
-          metadata,
-        },
-      });
+      await api.post('/stats/behavior', eventForm({
+        visitorId,
+        behaviorType,
+        targetType,
+        targetId,
+        metadata,
+      }));
     } catch {
       // silently fail
     }
@@ -186,14 +188,12 @@ export function useTracking(options: UseTrackingOptions = {}) {
 
   const createVisitorLead = useCallback(async (interestAreas: string) => {
     try {
-      await api.post('/leads/from-visitor', null, {
-        params: {
-          visitorId,
-          sourcePage: window.location.pathname,
-          interestArea: interestAreas,
-          metadata: JSON.stringify({ pageHistory: pageHistory.slice(-10) }),
-        },
-      });
+      await api.post('/leads/from-visitor', formBody({
+        visitorId,
+        sourcePage: window.location.pathname,
+        interestArea: interestAreas,
+        metadata: JSON.stringify({ pageHistory: pageHistory.slice(-10) }),
+      }));
     } catch {
       // silently fail
     }

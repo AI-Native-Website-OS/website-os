@@ -52,7 +52,7 @@ function buildDefaultConfig(t: TranslateFn): AiWebsiteConfig {
           t('publicPages.version.enterpriseFeature4'),
           t('publicPages.version.enterpriseFeature5'),
         ],
-        highlight: false, ctaLabel: t('publicPages.version.enterpriseCta'), ctaUrl: '/about#contact',
+        highlight: false, ctaLabel: t('publicPages.version.enterpriseCta'), ctaUrl: '/about/#contact',
       },
     ],
     comparisonRows: [

@@ -1,5 +1,6 @@
 'use client';
 
+import { useAccountFeedback } from '@/hooks/useAccountFeedback';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -9,12 +10,12 @@ import { useAuth } from '@/hooks/useAuth';
 import { useI18n } from '@/i18n/I18nProvider';
 
 const identityOptions = [
-  { key: 'government', icon: Landmark, titleKey: 'auth.identity.government', href: '/list/category?moduleKey=solutions' },
-  { key: 'soe', icon: Briefcase, titleKey: 'auth.identity.soe', href: '/list/category?moduleKey=solutions' },
-  { key: 'agency', icon: FileCheck, titleKey: 'auth.identity.agency', href: '/list/category?moduleKey=solutions' },
-  { key: 'data', icon: BarChart3, titleKey: 'auth.identity.data', href: '/list/category?moduleKey=solutions' },
-  { key: 'ai', icon: Cpu, titleKey: 'auth.identity.ai', href: '/list/category?moduleKey=products' },
-  { key: 'partner', icon: Handshake, titleKey: 'auth.identity.partner', href: '/about' },
+  { key: 'government', icon: Landmark, titleKey: 'auth.identity.government' },
+  { key: 'soe', icon: Briefcase, titleKey: 'auth.identity.soe' },
+  { key: 'agency', icon: FileCheck, titleKey: 'auth.identity.agency' },
+  { key: 'data', icon: BarChart3, titleKey: 'auth.identity.data' },
+  { key: 'ai', icon: Cpu, titleKey: 'auth.identity.ai' },
+  { key: 'partner', icon: Handshake, titleKey: 'auth.identity.partner' },
 ];
 
 function LoginForm() {
@@ -31,6 +32,7 @@ function LoginForm() {
   const { login, loginByCode, sendSmsCode } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
+  const feedback = useAccountFeedback(mode, { username, password, phone, code });
 
   useEffect(() => {
     const match = document.cookie.match(/(?:^|;\s*)redirect=([^;]*)/);
@@ -46,10 +48,7 @@ function LoginForm() {
   }, [countdown]);
 
   const handleSendCode = async () => {
-    if (!/^1[3-9]\d{9}$/.test(phone)) {
-      setError(t('publicPages.login.phoneInvalid'));
-      return;
-    }
+    if (!feedback.validate('phone')) return;
     setError('');
     try {
       const devCode = await sendSmsCode(phone);
@@ -65,20 +64,15 @@ function LoginForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!feedback.validate()) return;
     setLoading(true);
     try {
       if (mode === 'sms') {
-        await loginByCode(phone, code);
+        await loginByCode(phone, code, selectedIdentity);
       } else {
-        await login(username, password);
+        await login(username, password, selectedIdentity);
       }
-      if (selectedIdentity) {
-        localStorage.setItem('userIdentityKey', selectedIdentity);
-      }
-      const redirectTarget = selectedIdentity
-        ? identityOptions.find(o => o.key === selectedIdentity)?.href || '/'
-        : redirectTo;
-      router.push(redirectTarget);
+      router.push(redirectTo);
     } catch (err: any) {
       setError(err?.message || t('publicPages.login.loginFail'));
     } finally {
@@ -130,7 +124,7 @@ function LoginForm() {
             <button
               key={m.key}
               type="button"
-              onClick={() => { setMode(m.key); setError(''); }}
+              onClick={() => { setMode(m.key); setError(''); feedback.reset(); }}
               className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all ${
                 mode === m.key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
               }`}
@@ -140,10 +134,10 @@ function LoginForm() {
           ))}
         </div>
 
-        <form className="space-y-5" onSubmit={handleSubmit}>
+        <form noValidate className="space-y-5" onSubmit={handleSubmit}>
           {error && (
             <div className="rounded-xl bg-red-50 p-3">
-              <p className="text-sm text-red-700">{error}</p>
+              <p role="alert" className="text-sm text-red-700">{error}</p>
             </div>
           )}
           <div className="space-y-3">
@@ -154,14 +148,15 @@ function LoginForm() {
                     {t('auth.phone')}
                   </label>
                   <input
-                    id="phone"
+                    {...feedback.input('phone')}
                     type="tel"
                     required
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => { setError(''); setPhone(e.target.value); }}
                     className="block w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent transition-all duration-200 text-sm"
                     placeholder={t('auth.enterPhone')}
                   />
+                  {feedback.hint('phone')}
                 </div>
                 <div>
                   <label htmlFor="code" className="block text-sm font-medium text-gray-700 mb-1.5">
@@ -169,11 +164,11 @@ function LoginForm() {
                   </label>
                   <div className="flex gap-2">
                     <input
-                      id="code"
+                      {...feedback.input('code')}
                       type="text"
                       required
                       value={code}
-                      onChange={(e) => setCode(e.target.value)}
+                      onChange={(e) => { setError(''); setCode(e.target.value); }}
                       className="block flex-1 px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent transition-all duration-200 text-sm"
                       placeholder={t('auth.enterCode')}
                     />
@@ -186,6 +181,8 @@ function LoginForm() {
                       {countdown > 0 ? `${countdown}s` : t('auth.sendCode')}
                     </button>
                   </div>
+                  {feedback.hint('code')}
+
                 </div>
               </>
             ) : (
@@ -195,28 +192,31 @@ function LoginForm() {
                     {t('auth.username')}
                   </label>
                   <input
-                    id="username"
+                    {...feedback.input('username')}
                     type="text"
                     required
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(e) => { setError(''); setUsername(e.target.value); }}
                     className="block w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent transition-all duration-200 text-sm"
                     placeholder={t('auth.enterUsername')}
                   />
+                  {feedback.hint('username')}
                 </div>
                 <div>
                   <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1.5">
                     {t('auth.password')}
                   </label>
                   <input
-                    id="password"
+                    {...feedback.input('password')}
                     type="password"
+                    autoComplete="current-password"
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setError(''); setPassword(e.target.value); }}
                     className="block w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent transition-all duration-200 text-sm"
                     placeholder={t('auth.enterPassword')}
                   />
+                  {feedback.hint('password')}
                 </div>
               </>
             )}

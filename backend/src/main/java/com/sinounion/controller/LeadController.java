@@ -35,16 +35,43 @@ public class LeadController {
 
     @Operation(summary = "创建线索")
     @PostMapping
+    @org.springframework.transaction.annotation.Transactional
     public Result<Lead> createLead(@Valid @RequestBody Lead lead, HttpServletRequest request, Authentication authentication) {
+        if ("ai_chat".equals(lead.getSource())) {
+            if (!Boolean.TRUE.equals(lead.getSummaryConfirmed()) ||
+                    !StringUtils.hasText(lead.getRequirement()) || lead.getRequirement().length() > 1500 ||
+                    !StringUtils.hasText(lead.getName()) || !StringUtils.hasText(lead.getPhone())) {
+                return Result.error(400, "advisor_summary_required");
+            }
+            lead.setRequirement(lead.getRequirement().trim());
+        }
+        lead.setId(null);
+        lead.setActionType("consultation");
+        lead.setResourceTitle(null);
+        lead.setAssignedTo(null);
+        lead.setStatus("new");
+        lead.setFollowUpNote(null);
+        lead.setCreatedAt(null);
+        lead.setUpdatedAt(null);
+        lead.setScore(null);
         enrichClientIp(lead, request);
         // 登录用户联系信息以账号为准，忽略前端传值，避免更换姓名/公司/手机/邮箱绕过防重复提交
         applyAuthenticatedIdentity(lead, authentication);
+        String previousTitle = null;
+        if ("content-cta".equals(lead.getSource()) && lead.getContentId() != null) {
+            previousTitle = leadService.lockPublishedTitle(lead.getContentId());
+            lead.setSourcePage(com.sinounion.vo.VisitVO.publicPath(lead.getSourcePage()));
+        }
         boolean hasSourcePage = lead.getSourcePage() != null && !lead.getSourcePage().isEmpty();
         if (hasSourcePage) {
             // 同一详情页已提交且后台未处理（status=new）时禁止重复提交：IP/手机/邮箱任一命中即拦截，
             // 避免仅更换姓名/公司/手机/邮箱绕过；后台处理后状态不再为 new，即可重新提交
             Lead existing = leadService.getLeadBySourcePageUnhandled(
                     lead.getSourcePage(), nonLoopbackIp(lead.getIpAddress()), lead.getPhone(), lead.getEmail());
+            if (existing == null && previousTitle != null) {
+                existing = leadService.getLeadBySourcePageUnhandled(
+                        previousTitle, nonLoopbackIp(lead.getIpAddress()), lead.getPhone(), lead.getEmail());
+            }
             if (existing != null) {
                 return Result.error(400, "duplicate_submission");
             }
@@ -67,7 +94,7 @@ public class LeadController {
 
     @Operation(summary = "从访客行为创建线索")
     @PostMapping("/from-visitor")
-    public Result<Lead> createLeadFromVisitor(
+    public Result<Void> createLeadFromVisitor(
             @RequestParam String visitorId,
             @RequestParam(required = false) String sourcePage,
             @RequestParam(required = false) String interestArea,
@@ -78,7 +105,7 @@ public class LeadController {
             enrichClientIp(lead, request);
             leadService.updateLeadIp(lead.getId(), lead.getIpAddress(), lead.getCountry(), lead.getProvince(), lead.getCity());
         }
-        return Result.success(lead);
+        return Result.success();
     }
 
     /**
@@ -88,7 +115,7 @@ public class LeadController {
     private void enrichClientIp(Lead lead, HttpServletRequest request) {
         String ip = clientIpResolver.resolve(request);
         lead.setIpAddress(ip);
-        String[] location = ipLocationService.lookup(ip);
+        String[] location = ipLocationService.lookupClient(ip);
         lead.setCountry(location[0]);
         lead.setProvince(location[1]);
         lead.setCity(location[2]);

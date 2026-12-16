@@ -91,13 +91,16 @@ public class HomeController {
             }
         }
         translationOverlayService.overlayConfigValue(LocaleContext.get(), "home_footer", dto);
+        if (dto.getExtra() != null) {
+            dto.getExtra().removeIf(item -> item == null || "demo@example.com".equalsIgnoreCase(item.getValue()));
+        }
         return Result.success(dto);
     }
 
     @Operation(summary = "获取站点/品牌配置")
     @GetMapping("/site")
     public Result<Map<String, Object>> getSiteConfig() {
-        Map<String, Object> config = siteConfigService.getSiteConfig();
+        Map<String, Object> config = siteConfigService.getPublicConfig();
         translationOverlayService.overlayConfigMap(LocaleContext.get(), "site_brand", config);
         return Result.success(config);
     }

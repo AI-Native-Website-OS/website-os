@@ -1,5 +1,16 @@
 ﻿/** @type {import('next').NextConfig} */
 const nextConfig = {
+  productionBrowserSourceMaps: false,
+  webpack(config, { isServer }) {
+    if (!isServer) {
+      config.module.rules.push({
+        test: /[\\/]pdfjs-dist[\\/]build[\\/]pdf\.mjs$/,
+        loader: require.resolve('./scripts/pdf-browser-loader.cjs'),
+      });
+    }
+    return config;
+  },
+  poweredByHeader: false,
   output: 'export',
   distDir: 'dist',
   trailingSlash: true,

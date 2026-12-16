@@ -146,7 +146,7 @@ export default function FaqsPage() {
           <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
             <h2 className="section-title mb-4">{t('faq.noAnswerFound')}</h2>
             <p className="text-gray-500 mb-8 text-lg">{t('faq.contactTeam')}</p>
-            <Link href="/about" className="btn-primary">{t('faq.contactUs')}</Link>
+            <Link href="/about/#contact" className="btn-primary">{t('faq.contactUs')}</Link>
           </div>
         </section>
       </div>

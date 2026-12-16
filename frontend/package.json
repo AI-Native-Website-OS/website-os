@@ -7,6 +7,7 @@
     "build": "node scripts/next.js build",
     "start": "node scripts/next.js start",
     "snapshot": "node scripts/generate-static-snapshot.mjs",
+    "test": "node --test tests/*.test.mjs",
     "lint": "next lint"
   },
   "dependencies": {
@@ -17,7 +18,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^0.510.0",
     "mammoth": "^1.12.0",
-    "next": "15.3.3",
+    "next": "15.5.29",
     "pdfjs-dist": "^6.2.108",
     "pptx-preview": "^1.0.7",
     "react": "^19.1.0",
@@ -27,9 +28,11 @@
     "recharts": "^3.8.1",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
+    "sanitize-html": "2.18.2",
     "supports-color": "^10.2.2",
+    "swagger-ui-dist": "5.36.0",
     "tailwind-merge": "^2.0.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "engines": {
     "node": ">=24.16.0",
@@ -40,11 +43,18 @@
     "@types/node": "^20.10.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/sanitize-html": "2.16.2",
     "autoprefixer": "^10.4.16",
     "eslint": "^8.57.1",
-    "eslint-config-next": "^15.3.3",
+    "eslint-config-next": "15.5.29",
     "postcss": "^8.4.31",
     "tailwindcss": "^3.3.0",
     "typescript": "^5.3.0"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.35"
+    },
+    "brace-expansion@^1.1.0": "^1.1.21"
   }
 }

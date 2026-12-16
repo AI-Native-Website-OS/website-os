@@ -1,9 +1,9 @@
 package com.sinounion.config;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StreamUtils;
 
 import java.io.IOException;
@@ -19,17 +19,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 启动时以 sinounion.sql 为唯一数据源，对数据库做结构自检：
- * <ul>
- *     <li>每次启动都执行脚本中的所有 DDL（建表、建索引、建触发器、补列），保证不缺表、不缺字段；</li>
- *     <li>脚本中的 INSERT 仅在“首次初始化”时执行一次。</li>
- * </ul>
- * 首次初始化的判定：system_secrets 表不存在或其内无数据行。
- * <p>
- * 每条语句独立 try/catch 并记 warn，单条失败不会中断启动。
- */
-@Slf4j
+/** Java owns schema creation and upgrades. The lock spans the entire transaction. */
 @Component
 public class SqlSchemaBootstrap {
 
@@ -45,122 +35,142 @@ public class SqlSchemaBootstrap {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    @Transactional
     public void bootstrap() {
-        String script;
+        jdbcTemplate.execute("SELECT pg_advisory_xact_lock(2100001)");
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS website_schema_history ("
+                + "version VARCHAR(64) PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+        List<String> statements;
         try {
-            script = loadScript();
+            statements = splitStatements(loadScript());
         } catch (IOException e) {
-            log.error("加载 {} 失败，跳过数据库结构自检", SCRIPT_LOCATION, e);
-            return;
+            throw new IllegalStateException("Cannot read " + SCRIPT_LOCATION, e);
         }
 
-        List<String> statements = splitStatements(script);
-        boolean firstRun = isFirstRun();
-
-        // 1) DDL：每次启动都执行，确保表结构与脚本一致
-        for (String stmt : statements) {
-            if (isInsert(stmt)) continue;
-            executeQuietly(stmt, "DDL");
-        }
-
-        // 2) 补齐缺失字段（对已存在的旧表）
-        ensureColumns(statements);
-
-        // 3) 首次初始化才写入种子数据
-        if (firstRun) {
-            log.info("检测到首次初始化（system_secrets 不存在或为空），写入种子数据");
-            for (String stmt : statements) {
-                if (!isInsert(stmt)) continue;
-                executeQuietly(stmt, "种子 INSERT");
+        boolean firstRun = !tableExists("users") && !tableExists("system_secrets")
+                && !tableExists("system_configs");
+        // The extension precedes vector columns. Indexes and comments need all legacy columns first.
+        for (String statement : statements) {
+            if (parseCreateTable(statement) != null || isExtension(statement)) {
+                jdbcTemplate.execute(statement);
             }
-        } else {
-            log.debug("非首次初始化，跳过种子 INSERT");
         }
+        ensureColumns(statements);
+        Integer vectors = jdbcTemplate.queryForObject("SELECT count(*) FROM information_schema.columns "
+                + "WHERE table_schema='public' AND table_name IN ('knowledge_chunks','forbidden_topic_examples') "
+                + "AND column_name='embedding' AND udt_name='vector'", Integer.class);
+        if (!Integer.valueOf(2).equals(vectors)) {
+            throw new IllegalStateException("Incompatible embedding type. Review the vector migration before startup.");
+        }
+        for (String statement : statements) {
+            if (parseCreateTable(statement) == null && !isInsert(statement) && !isExtension(statement)) {
+                jdbcTemplate.execute(statement);
+            }
+        }
+        recordVersion("2.1.0-01");
+        if (!hasVersion("2.1.0-02")) {
+            int upgraded = 0;
+            for (String statement : statements) {
+                if (!isInsert(statement)) continue;
+                boolean upgrade = statement.contains("-- upgrade-seed: 2.1.0-02");
+                if (upgrade) upgraded++;
+                if (firstRun || upgrade) jdbcTemplate.execute(statement);
+            }
+            if (upgraded != 2) throw new IllegalStateException("Missing or ambiguous 2.1.0-02 seeds");
+            jdbcTemplate.update("INSERT INTO knowledge_bases (name, description) "
+                    + "SELECT '网站内容', '同步的产品、方案、案例、文章等网站内容' "
+                    + "WHERE NOT EXISTS (SELECT 1 FROM knowledge_bases) ON CONFLICT DO NOTHING");
+            recordVersion("2.1.0-02");
+        }
+        jdbcTemplate.execute("SELECT job_title, action_type, resource_title FROM leads WHERE false");
+        recordVersion("2.1.0-03");
+        recordVersion("2.1.0-04");
+        recordVersion("2.1.0-05");
+        jdbcTemplate.execute("SELECT processing_status, question_id FROM ai_message WHERE false");
+        recordVersion("2.1.0-06");
+        jdbcTemplate.execute("SELECT site_code, group_name, public_enabled FROM knowledge_bases WHERE false");
+        recordVersion("2.1.0-07");
+        if (!hasVersion("2.1.0-08")) {
+            jdbcTemplate.update("INSERT INTO permissions (code, name, module, description) VALUES "
+                    + "('facts:edit','编辑事实','seo','起草或修订 AI Facts'),"
+                    + "('facts:review','审核事实','seo','审核发布或撤回 AI Facts') ON CONFLICT (code) DO NOTHING");
+            recordVersion("2.1.0-08");
+        }
+        if (!hasVersion("2.1.0-09")) {
+            jdbcTemplate.update("INSERT INTO permissions (code,name,module,description) VALUES "
+                    + "('seo:review','审核 SEO/GEO','seo','审核发布或回退页面元数据') ON CONFLICT (code) DO NOTHING");
+            recordVersion("2.1.0-09");
+        }
+        jdbcTemplate.execute("SELECT decision FROM ai_message WHERE false");
+        recordVersion("2.1.0-10");
+        if (!hasVersion("2.1.0-11")) {
+            jdbcTemplate.update("INSERT INTO permissions(code,name,module,description) VALUES "
+                    + "('content:generate','生成稿件','content','生成和提交待审稿件'),"
+                    + "('content:review','审核稿件','content','发布、驳回或发起回滚') ON CONFLICT (code) DO NOTHING");
+        }
+        recordVersion("2.1.0-11");
+        if (!hasVersion("2.1.0-12")) {
+            jdbcTemplate.execute("ALTER TABLE ai_facts DROP CONSTRAINT IF EXISTS separate_fact_review, "
+                    + "DROP CONSTRAINT IF EXISTS published_fact_review, ADD CONSTRAINT published_fact_review "
+                    + "CHECK (published_at IS NULL OR reviewer_id IS NOT NULL)");
+            jdbcTemplate.execute("ALTER TABLE editorial_versions DROP CONSTRAINT IF EXISTS independent_review, "
+                    + "ADD CONSTRAINT independent_review CHECK (kind = 'seo' OR reviewer_id IS NULL OR reviewer_id <> author_id)");
+            recordVersion("2.1.0-12");
+        }
+        recordVersion("2.1.0-13");
+        jdbcTemplate.update("INSERT INTO role_permissions (role, permission_id) "
+                + "SELECT 'SUPER_ADMIN', id FROM permissions ON CONFLICT (role, permission_id) DO NOTHING");
     }
 
-    private void executeQuietly(String stmt, String kind) {
-        try {
-            jdbcTemplate.execute(stmt);
-        } catch (Exception e) {
-            log.warn("执行 {} 失败（已跳过）: {} -> {}", kind, firstLine(stmt, 120), e.getMessage());
-        }
+    private boolean hasVersion(String version) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM website_schema_history WHERE version=?)", Boolean.class, version));
     }
 
-    /** 首次初始化：system_secrets 表不存在，或存在但无数据行。 */
-    private boolean isFirstRun() {
-        try {
-            if (!tableExists("system_secrets")) return true;
-            Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM system_secrets", Integer.class);
-            return count == null || count == 0;
-        } catch (Exception e) {
-            log.warn("判定首次初始化失败，按首次处理: {}", e.getMessage());
-            return true;
-        }
+    private void recordVersion(String version) {
+        jdbcTemplate.update("INSERT INTO website_schema_history(version) VALUES (?) ON CONFLICT DO NOTHING", version);
     }
 
     /** 对脚本中每个 CREATE TABLE，为已存在表补齐缺失的列。 */
     private void ensureColumns(List<String> statements) {
         Map<String, Set<String>> existingColumns = loadColumns();
+        Set<String> primaryKeys = new HashSet<>(jdbcTemplate.queryForList(
+                "SELECT k.table_name || '.' || k.column_name FROM information_schema.key_column_usage k "
+                + "JOIN information_schema.table_constraints c USING (constraint_catalog, constraint_schema, "
+                + "constraint_name, table_schema, table_name) WHERE c.constraint_type='PRIMARY KEY' "
+                + "AND k.table_schema='public'", String.class));
         for (String stmt : statements) {
             CreateTable ct = parseCreateTable(stmt);
             if (ct == null) continue;
             Set<String> cols = existingColumns.get(ct.table);
             for (ColumnDef col : ct.columns) {
-                if (col.primaryKey) continue;
+                if (col.primaryKey && !primaryKeys.contains(ct.table + "." + col.name)) {
+                    throw new IllegalStateException("Missing required primary key: " + ct.table + "." + col.name);
+                }
                 if (cols != null && cols.contains(col.name)) continue;
                 if (col.definition.isEmpty()) continue;
                 String sql = "ALTER TABLE " + ct.table + " ADD COLUMN IF NOT EXISTS " + col.name + " " + col.definition;
-                try {
-                    jdbcTemplate.execute(sql);
-                    log.info("补齐字段 {}.{}", ct.table, col.name);
-                } catch (Exception e) {
-                    log.warn("补齐字段 {}.{} 失败: {}", ct.table, col.name, e.getMessage());
-                }
+                jdbcTemplate.execute(sql);
             }
         }
-    }
-
-    private Set<String> loadTables() {
-        Set<String> set = new HashSet<>();
-        try {
-            set.addAll(jdbcTemplate.queryForList(
-                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class));
-        } catch (Exception e) {
-            log.warn("读取表清单失败: {}", e.getMessage());
-        }
-        return set;
     }
 
     private Map<String, Set<String>> loadColumns() {
-        Map<String, Set<String>> map = new HashMap<>();
-        try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'");
-            for (Map<String, Object> row : rows) {
-                String table = String.valueOf(row.get("table_name"));
-                String column = String.valueOf(row.get("column_name"));
-                Set<String> cols = map.get(table);
-                if (cols == null) {
-                    cols = new HashSet<>();
-                    map.put(table, cols);
-                }
-                cols.add(column);
-            }
-        } catch (Exception e) {
-            log.warn("读取字段清单失败: {}", e.getMessage());
-        }
-        return map;
+        Map<String, Set<String>> columns = new HashMap<>();
+        jdbcTemplate.query("SELECT table_name, column_name FROM information_schema.columns "
+                + "WHERE table_schema = 'public'", rs -> {
+            columns.computeIfAbsent(rs.getString(1), key -> new HashSet<>()).add(rs.getString(2));
+        });
+        return columns;
+    }
+
+    private static boolean isExtension(String statement) {
+        return stripComments(statement).trim().toUpperCase(Locale.ROOT).startsWith("CREATE EXTENSION ");
     }
 
     private boolean tableExists(String table) {
-        try {
-            Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
-                    Integer.class, table.toLowerCase(Locale.ROOT));
-            return count != null && count > 0;
-        } catch (Exception e) {
-            return false;
-        }
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT to_regclass(?) IS NOT NULL", Boolean.class, "public." + table));
     }
 
     private String loadScript() throws IOException {
@@ -415,11 +425,6 @@ public class SqlSchemaBootstrap {
             return -1;
         }
         return -1;
-    }
-
-    private static String firstLine(String s, int max) {
-        String one = stripComments(s).trim().replaceAll("\\s+", " ");
-        return one.length() > max ? one.substring(0, max) + "..." : one;
     }
 
     static final class CreateTable {

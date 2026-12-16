@@ -1,4 +1,5 @@
 'use client';
+import { showToast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
@@ -6,7 +7,8 @@ import { aiService } from '@/lib/aiService';
 import { useI18n } from '@/i18n/I18nProvider';
 import TextStyleEditor from '@/components/TextStyleEditor';
 import { DEFAULT_TEXT_STYLE, normalizeTextStyle } from '@/lib/textStyle';
-import type { TextStyle } from '@/types';
+import { adminApi } from '@/lib/adminApi';
+import type { PromptConfigOut, TextStyle } from '@/types';
 
 type Tab = 'system_prompt' | 'suggestions' | 'banned_words' | 'ui_text';
 
@@ -22,11 +24,23 @@ export default function AdminAiPrompts() {
   const [welcomeStyle, setWelcomeStyle] = useState<TextStyle>(DEFAULT_TEXT_STYLE);
   const [inputStyle, setInputStyle] = useState<TextStyle>(DEFAULT_TEXT_STYLE);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [original, setOriginal] = useState<PromptConfigOut>();
+  const [topics, setTopics] = useState<{ id: number; name: string; enabled: boolean }[]>([]);
   const [saving, setSaving] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
   useEffect(() => {
-    aiService.promptConfig.get().then((res: any) => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    Promise.all([aiService.promptConfig.admin(), adminApi.forbiddenTopics.list()]).then(([res, list]) => {
+      if (!active) return;
+      if (!Array.isArray(list.data) || !Array.isArray(res.banned_words) || !Array.isArray(res.suggestions) ||
+          typeof res.system_prompt !== 'string') throw new Error('Invalid prompt response');
+      setOriginal(res);
+      setTopics(list.data);
       setSystemPrompt(res.system_prompt || '');
       setSuggestions((res.suggestions || []).join('，'));
       setBannedWords((res.banned_words || []).join('，'));
@@ -35,44 +49,49 @@ export default function AdminAiPrompts() {
       setInputPlaceholder(res.input_placeholder || '');
       setWelcomeStyle(normalizeTextStyle(res.welcome_message_style));
       setInputStyle(normalizeTextStyle(res.input_placeholder_style));
-    }).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+    }).catch(() => { if (active) setFailed(true); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
 
   const handleSave = async () => {
     setSaving(true);
     try {
       const sugItems = suggestions.split(/[,，]/).map(s => s.trim()).filter(Boolean);
       const bannedItems = bannedWords.split(/[,，]/).map(s => s.trim()).filter(Boolean);
-      await aiService.promptConfig.save({
-        system_prompt: systemPrompt,
-        suggestions: sugItems,
-        banned_words: bannedItems,
-        banned_threshold: bannedThreshold / 100,
-        welcome_message: welcomeMessage,
-        input_placeholder: inputPlaceholder,
-        welcome_message_style: welcomeStyle,
-        input_placeholder_style: inputStyle,
-      });
-      alert(t('common.saveSuccess'));
-    } catch (err) { console.error(err); }
+      if (!original) return;
+      const changes: Partial<PromptConfigOut> = {};
+      if (systemPrompt !== original.system_prompt) changes.system_prompt = systemPrompt;
+      if (suggestions !== original.suggestions.join('，')) changes.suggestions = sugItems;
+      if (bannedWords !== original.banned_words.join('，')) changes.banned_words = bannedItems;
+      if (bannedThreshold !== Math.round(original.banned_threshold * 100)) changes.banned_threshold = bannedThreshold / 100;
+      if (welcomeMessage !== (original.welcome_message || '')) changes.welcome_message = welcomeMessage;
+      if (inputPlaceholder !== (original.input_placeholder || '')) changes.input_placeholder = inputPlaceholder;
+      if (JSON.stringify(welcomeStyle) !== JSON.stringify(normalizeTextStyle(original.welcome_message_style))) changes.welcome_message_style = welcomeStyle;
+      if (JSON.stringify(inputStyle) !== JSON.stringify(normalizeTextStyle(original.input_placeholder_style))) changes.input_placeholder_style = inputStyle;
+      if (Object.keys(changes).length) {
+        await aiService.promptConfig.save(changes);
+        setAttempt(n => n + 1);
+      }
+      showToast(t('common.saveSuccess'), 'success');
+    } catch { showToast(t('common.saveFail'), 'error'); }
     finally { setSaving(false); }
   };
 
   const handleExtractSuggestions = async () => {
     setExtracting(true);
     try {
-      const res: any = await aiService.promptConfig.generateSuggestions({ count: 6, language: locale });
+      const res = await aiService.promptConfig.generateSuggestions({ count: 6, language: locale });
       const items: string[] = (res?.suggestions || []).map((s: string) => s.trim()).filter(Boolean);
-      if (items.length === 0) { alert(t('admin.ui.prompts.aiExtractEmpty')); return; }
+      if (items.length === 0) { showToast(t('admin.ui.prompts.aiExtractEmpty'), 'error'); return; }
       const existing = suggestions.split(/[,，]/).map(s => s.trim()).filter(Boolean);
       const merged = [...existing];
       for (const it of items) if (!merged.includes(it)) merged.push(it);
       setSuggestions(merged.join('，'));
-      alert(t('admin.ui.prompts.aiExtractSuccess').replace('{n}', String(items.length)));
+      showToast(t('admin.ui.prompts.aiExtractSuccess').replace('{n}', String(items.length)), 'success');
     } catch (err: any) {
       console.error(err);
       const detail = err?.detail || err?.message;
-      alert(detail ? `${t('admin.ui.prompts.aiExtractFail')}：${detail}` : t('admin.ui.prompts.aiExtractFail'));
+      showToast(detail ? `${t('admin.ui.prompts.aiExtractFail')}：${detail}` : t('admin.ui.prompts.aiExtractFail'), 'error');
     } finally {
       setExtracting(false);
     }
@@ -86,6 +105,11 @@ export default function AdminAiPrompts() {
   ];
 
   if (loading) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-black"></div></div>;
+
+  if (failed || !original) return <div role="alert">
+    {t('admin.ui.prompts.readError')}
+    <button className="ml-3 underline" onClick={() => setAttempt(n => n + 1)}>{t('publicComp.retry')}</button>
+  </div>;
 
   return (
     <div>
@@ -168,6 +192,13 @@ export default function AdminAiPrompts() {
           <textarea value={bannedWords} onChange={e => setBannedWords(e.target.value)}
             className="w-full h-56 px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-black resize-none"
             placeholder={t('admin.ui.prompts.bannedPlaceholder')} />
+          <h2 className="mt-6 font-medium">{t('admin.ui.prompts.topicList')} ({topics.length})</h2>
+          <ul className="mt-2 divide-y">
+            {topics.map(topic => <li key={topic.id} className="flex justify-between gap-3 py-2 text-sm">
+              <span>{topic.name}</span>
+              <span>{t(topic.enabled ? 'admin.ui.prompts.activeTopic' : 'admin.ui.prompts.inactiveTopic')}</span>
+            </li>)}
+          </ul>
         </div>
       )}
     </div>

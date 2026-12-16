@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { aiService } from '@/lib/aiService';
@@ -54,7 +55,7 @@ function KnowledgeHeader({ view, selectedKb, syncing, t, onBack, onSyncAll, onCr
     <div className="flex items-center justify-between mb-6">
       <div className="flex items-center gap-3">
         {view === 'detail' && (
-          <button onClick={onBack} className="p-2 text-gray-400 hover:text-black rounded-lg hover:bg-gray-100 transition-colors">
+          <button aria-label={buttonLabel('publicComp.back')} onClick={onBack} className="p-2 text-gray-400 hover:text-black rounded-lg hover:bg-gray-100 transition-colors">
             <ChevronLeft className="w-5 h-5" />
           </button>
         )}
@@ -232,6 +233,7 @@ function KbList({ kbs, t, ragConfig, onEnter, onDelete, onToggleRagKb }: {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-gray-900 truncate">{kb.name}</div>
+                <div className="text-xs text-gray-600 break-words">{kb.group_name} · {t(kb.public_enabled ? 'admin.ui.knowledge.publicScope' : 'admin.ui.knowledge.privateScope')}</div>
                 <div className="text-xs text-gray-400 truncate mt-0.5">{kb.description || t('admin.ui.knowledge.noDesc')}</div>
               </div>
               <div className="text-xs text-gray-400">{kb.created_at?.slice(0, 10) || ''}</div>
@@ -317,6 +319,24 @@ function KbConfigEdit({ kbConfig, setKbConfig, savingConfig, embeddingProvider, 
 }) {
   return (
     <div className="space-y-5">
+      <fieldset className="space-y-3 rounded-lg border p-4 text-sm">
+        <label className="block">{t('admin.ui.knowledge.scopeGroup')}
+          <input id="kb-group" maxLength={80} value={kbConfig.group_name || ''}
+            className="mt-1 w-full rounded-lg border p-2" onChange={event => {
+              const group_name = event.currentTarget.value;
+              setKbConfig(prev => ({ ...prev, group_name, public_enabled: !!group_name.trim() && prev.public_enabled }));
+            }} />
+        </label>
+        <label className="flex items-center gap-2">
+          <input id="kb-public" type="checkbox" checked={!!kbConfig.public_enabled}
+            disabled={!kbConfig.group_name?.trim()} onChange={event => {
+              const public_enabled = event.currentTarget.checked;
+              setKbConfig(prev => ({ ...prev, public_enabled }));
+            }} />
+          {t('admin.ui.knowledge.publicScope')}
+        </label>
+        <p className="text-xs leading-relaxed text-gray-600">{t('admin.ui.knowledge.scopeHelp')}</p>
+      </fieldset>
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Scissors className="w-4 h-4 text-gray-400" />
@@ -442,7 +462,7 @@ function KbConfigEdit({ kbConfig, setKbConfig, savingConfig, embeddingProvider, 
       <div className="flex justify-end pt-2">
         <button
           onClick={onSave}
-          disabled={savingConfig}
+          data-kb-save disabled={savingConfig}
           className="flex items-center gap-2 px-5 py-2 text-sm text-white bg-black rounded-lg hover:bg-gray-800 disabled:opacity-50 transition-colors"
         >
           {savingConfig ? t('common.saving') : t('common.saveConfig')}
@@ -526,7 +546,7 @@ function KbConfigPanel({ selectedKb, editConfig, kbConfig, savingConfig, embeddi
           <h2 className="font-semibold text-gray-900">{t('admin.ui.knowledge.kbConfigTitle')}</h2>
         </div>
         <button
-          onClick={editConfig ? onCancelEdit : onStartEdit}
+          data-kb-edit onClick={editConfig ? onCancelEdit : onStartEdit}
           className="text-xs text-blue-600 hover:text-blue-800"
         >
           {editConfig ? t('common.cancel') : t('common.edit')}
@@ -756,7 +776,7 @@ export default function AdminKnowledgePage() {
   const loadKbs = useCallback(async () => {
     setKbLoading(true);
     try {
-      const res: any = await aiService.knowledge.listKbs();
+      const res = await aiService.knowledge.listKbs();
       setKbs(res.items || []);
     } catch (e: any) {
       showMsg('error', t('admin.ui.knowledge.loadKbsFail').replace('{msg}', e?.message || ''));
@@ -768,7 +788,7 @@ export default function AdminKnowledgePage() {
   const loadRagConfig = useCallback(async () => {
     setRagLoading(true);
     try {
-      const res: any = await aiService.ragConfig.get();
+      const res = await aiService.ragConfig.get();
       setRagConfig(res);
     } catch (_) {
       // RAG config may fail if not implemented
@@ -780,7 +800,7 @@ export default function AdminKnowledgePage() {
   const loadDocs = useCallback(async (kbId: number) => {
     setDocLoading(true);
     try {
-      const res: any = await aiService.knowledge.listDocuments(kbId);
+      const res = await aiService.knowledge.listDocuments(kbId);
       setDocs(res.items || []);
     } catch (e: any) {
       showMsg('error', t('admin.ui.knowledge.loadDocsFail'));
@@ -793,7 +813,7 @@ export default function AdminKnowledgePage() {
     loadKbs();
     loadRagConfig();
     // load model config for embedding/reranker display
-    aiService.modelConfig.get().then((res: any) => {
+    aiService.modelConfig.get().then((res) => {
       const items: { key: string; value: string }[] = res?.items || [];
       for (const it of items) {
         if (it.key === 'EMBEDDING_PROVIDER') setEmbeddingProvider(it.value);
@@ -872,8 +892,9 @@ export default function AdminKnowledgePage() {
     if (!selectedKb) return;
     setSavingConfig(true);
     try {
-      const res: any = await aiService.knowledge.updateKb(selectedKb.id, kbConfig);
+      const res = await aiService.knowledge.updateKb(selectedKb.id, kbConfig);
       setSelectedKb(res);
+      setKbs(prev => prev.map(kb => kb.id === selectedKb.id ? res : kb));
       setEditConfig(false);
       showMsg('success', t('admin.ui.knowledge.kbConfigSaved'));
     } catch (e: any) {
@@ -919,7 +940,7 @@ export default function AdminKnowledgePage() {
 
   const handleReprocess = async (docId: number) => {
     try {
-      const res: any = await aiService.knowledge.reprocess(docId);
+      const res = await aiService.knowledge.reprocess(docId);
       showMsg('success', t('admin.ui.knowledge.reprocessDone').replace('{n}', String(res.chunks)));
       if (selectedKb) await loadDocs(selectedKb.id);
     } catch {
@@ -936,7 +957,7 @@ export default function AdminKnowledgePage() {
       const topK = ragConfig?.top_k ?? 10;
       const threshold = ragConfig?.threshold ?? 0.0;
       const maxThreshold = ragConfig?.max_threshold ?? 1.0;
-      const res: any = await aiService.knowledge.search({
+      const res = await aiService.knowledge.search({
         query: searchQuery.trim(),
         kb_id: selectedKb.id,
         top_k: topK,

@@ -1,220 +1,228 @@
+import type { ForbiddenTopic, ForbiddenTopicExample, ContentItem, ConfigUpdateRequest } from '@/types';
 import api from './api';
 import aiApi from './aiApi';
 import aiService from './aiService';
 import { t } from '@/i18n/translate';
-import { ApiResponse, PageResult, User, Role, Permission, LoginResponse, DashboardStats, Lead, LeadFilterOptions, SyncProgress, Banner, SeoConfig, SeoDetail, SystemConfig, Faq, CoreModule, TrendPoint, HourlyPoint, NameValueItem, PageUrlItem, ContentCategory, MonthlyTrend, ChatTrend, HomeSection, AboutSection, ContactInfo, FooterConfig, ContentModuleCategory, ActivityPoint } from '@/types';
+import { VisitSummary, ApiResponse, PageResult, User, Role, Permission, LoginResponse, DashboardStats, Lead, LeadFilterOptions, SyncProgress, Banner, SeoConfig, SeoDetail, SystemConfig, Faq, CoreModule, TrendPoint, HourlyPoint, NameValueItem, PageUrlItem, ContentCategory, MonthlyTrend, ChatTrend, HomeSection, AboutSection, ContactInfo, FooterConfig, ContentModuleCategory, ActivityPoint } from '@/types';
+
+export type GeoFileKey = 'llmsTxt' | 'llmsFullTxt' | 'robotsTxt' | 'sitemapXml';
+export type GeoFiles = Record<GeoFileKey, string> & {
+  versions: Record<GeoFileKey, { generated: string; manual?: string; active: boolean; version: string }>;
+};
+export type GeoChanges = Partial<Record<GeoFileKey, { version: string; automatic: boolean; body: string | null }>>;
 
 export const adminApi = {
   users: {
     list: (params: { page?: number; size?: number; role?: string; userType?: string; keyword?: string }) =>
-      api.get<any, ApiResponse<PageResult<User>>>('/admin/users', { params }),
+      api.get<unknown, ApiResponse<PageResult<User>>>('/admin/users', { params }),
     get: (id: number) =>
-      api.get<any, ApiResponse<User>>(`/admin/users/${id}`),
+      api.get<unknown, ApiResponse<User>>(`/admin/users/${id}`),
     create: (data: { username: string; password: string; email?: string; phone?: string; realName?: string; role: string; userType: string; department?: string }) =>
-      api.post<any, ApiResponse<User>>('/admin/users', data),
+      api.post<unknown, ApiResponse<User>>('/admin/users', data),
     update: (id: number, data: { email?: string; phone?: string; realName?: string; role?: string; department?: string; status?: number }) =>
-      api.put<any, ApiResponse<User>>(`/admin/users/${id}`, data),
+      api.put<unknown, ApiResponse<User>>(`/admin/users/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/users/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/users/${id}`),
     toggleStatus: (id: number) =>
-      api.put<any, ApiResponse<User>>(`/admin/users/${id}/toggle-status`),
+      api.put<unknown, ApiResponse<User>>(`/admin/users/${id}/toggle-status`),
     resetPassword: (id: number, password: string) =>
-      api.post<any, ApiResponse<void>>(`/admin/users/${id}/reset-password`, { password }),
+      api.post<unknown, ApiResponse<void>>(`/admin/users/${id}/reset-password`, { password }),
   },
 
   roles: {
     list: () =>
-      api.get<any, ApiResponse<Role[]>>('/admin/roles'),
+      api.get<unknown, ApiResponse<Role[]>>('/admin/roles'),
     get: (code: string) =>
-      api.get<any, ApiResponse<Role>>(`/admin/roles/${code}`),
+      api.get<unknown, ApiResponse<Role>>(`/admin/roles/${code}`),
     create: (data: { code: string; name: string; description?: string; userType?: string; sortOrder?: number }) =>
-      api.post<any, ApiResponse<Role>>('/admin/roles', data),
+      api.post<unknown, ApiResponse<Role>>('/admin/roles', data),
     update: (code: string, data: { name?: string; description?: string; userType?: string; sortOrder?: number }) =>
-      api.put<any, ApiResponse<Role>>(`/admin/roles/${code}`, data),
+      api.put<unknown, ApiResponse<Role>>(`/admin/roles/${code}`, data),
     delete: (code: string) =>
-      api.delete<any, ApiResponse<void>>(`/admin/roles/${code}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/roles/${code}`),
   },
   permissions: {
     list: () =>
-      api.get<any, ApiResponse<Permission[]>>('/admin/permissions'),
+      api.get<unknown, ApiResponse<Permission[]>>('/admin/permissions'),
     getByRole: (role: string) =>
-      api.get<any, ApiResponse<Permission[]>>(`/admin/permissions/role/${role}`),
+      api.get<unknown, ApiResponse<Permission[]>>(`/admin/permissions/role/${role}`),
     assign: (role: string, permissionIds: number[]) =>
-      api.post<any, ApiResponse<void>>('/admin/permissions/assign', { role, permissionIds }),
+      api.post<unknown, ApiResponse<void>>('/admin/permissions/assign', { role, permissionIds }),
     create: (data: { code: string; name: string; module: string; description?: string }) =>
-      api.post<any, ApiResponse<Permission>>('/admin/permissions', data),
+      api.post<unknown, ApiResponse<Permission>>('/admin/permissions', data),
     update: (id: number, data: { code?: string; name?: string; module?: string; description?: string }) =>
-      api.put<any, ApiResponse<Permission>>(`/admin/permissions/${id}`, data),
+      api.put<unknown, ApiResponse<Permission>>(`/admin/permissions/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/permissions/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/permissions/${id}`),
   },
 
   leads: {
+    activities: (id: number) =>
+      api.get<unknown, ApiResponse<import('@/types').LeadActivity[]>>('/admin/leads/' + id + '/activities'),
+    addActivity: (id: number, content: string) =>
+      api.post<unknown, ApiResponse<void>>('/admin/leads/' + id + '/activities', { activityType: 'note', content }),
+    assignees: () => api.get<unknown, ApiResponse<{ id: number; name: string }[]>>('/admin/leads/assignees'),
+    assign: (id: number, userId: number) =>
+      api.post<unknown, ApiResponse<void>>(`/admin/leads/${id}/assign`, null, { params: { userId } }),
     list: (params: {
       page?: number; size?: number; status?: string; keyword?: string;
       sortBy?: string; sortOrder?: string; startDate?: string; endDate?: string;
       name?: string; company?: string; phone?: string; sourcePage?: string; ipAddress?: string; location?: string;
-    }) => api.get<any, ApiResponse<PageResult<Lead>>>('/admin/leads', { params }),
+    }) => api.get<unknown, ApiResponse<PageResult<Lead>>>('/admin/leads', { params }),
     get: (id: number) =>
-      api.get<any, ApiResponse<Lead>>(`/admin/leads/${id}`),
+      api.get<unknown, ApiResponse<Lead>>(`/admin/leads/${id}`),
     update: (id: number, data: Partial<Lead>) =>
-      api.put<any, ApiResponse<Lead>>(`/admin/leads/${id}`, data),
+      api.put<unknown, ApiResponse<Lead>>(`/admin/leads/${id}`, data),
     updateStatus: (id: number, status: string) =>
-      api.post<any, ApiResponse<void>>(`/admin/leads/${id}/status`, null, { params: { status } }),
+      api.post<unknown, ApiResponse<void>>(`/admin/leads/${id}/status`, null, { params: { status } }),
     batchUpdateStatus: (ids: number[], status: string) =>
-      api.post<any, ApiResponse<void>>('/admin/leads/batch-status', ids, { params: { status } }),
+      api.post<unknown, ApiResponse<void>>('/admin/leads/batch-status', ids, { params: { status } }),
     batchDelete: (ids: number[]) =>
-      api.post<any, ApiResponse<void>>('/admin/leads/batch-delete', ids),
+      api.post<unknown, ApiResponse<void>>('/admin/leads/batch-delete', ids),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/leads/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/leads/${id}`),
     export: (params: { status?: string; startDate?: string; endDate?: string; keyword?: string }) =>
-      api.get<any, ApiResponse<void>>('/admin/leads/export', { params }),
+      api.get<unknown, ApiResponse<void>>('/admin/leads/export', { params }),
     filterOptions: () =>
-      api.get<any, ApiResponse<LeadFilterOptions>>('/admin/leads/filter-options'),
+      api.get<unknown, ApiResponse<LeadFilterOptions>>('/admin/leads/filter-options'),
   },
 
   banners: {
     list: () =>
-      api.get<any, ApiResponse<Banner[]>>('/admin/pages/banners'),
+      api.get<unknown, ApiResponse<Banner[]>>('/admin/pages/banners'),
     create: (data: Partial<Banner>) =>
-      api.post<any, ApiResponse<Banner>>('/admin/pages/banners', data),
+      api.post<unknown, ApiResponse<Banner>>('/admin/pages/banners', data),
     update: (id: number, data: Partial<Banner>) =>
-      api.put<any, ApiResponse<Banner>>(`/admin/pages/banners/${id}`, data),
+      api.put<unknown, ApiResponse<Banner>>(`/admin/pages/banners/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/pages/banners/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/pages/banners/${id}`),
   },
 
   seo: {
     list: () =>
-      api.get<any, ApiResponse<SeoConfig[]>>('/admin/seo'),
+      api.get<unknown, ApiResponse<SeoConfig[]>>('/admin/seo'),
     get: (id: number) =>
-      api.get<any, ApiResponse<SeoConfig>>(`/admin/seo/${id}`),
+      api.get<unknown, ApiResponse<SeoConfig>>(`/admin/seo/${id}`),
     detail: (id: number) =>
-      api.get<any, ApiResponse<SeoDetail>>(`/admin/seo/${id}/detail`),
-    create: (data: Partial<SeoConfig>) =>
-      api.post<any, ApiResponse<SeoConfig>>('/admin/seo', data),
-    update: (id: number, data: Partial<SeoConfig>) =>
-      api.put<any, ApiResponse<SeoConfig>>(`/admin/seo/${id}`, data),
-    updateGeo: (id: number, data: Partial<SeoDetail>) =>
-      api.put<any, ApiResponse<SeoDetail>>(`/admin/seo/${id}/geo`, data),
-    delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/seo/${id}`),
+      api.get<unknown, ApiResponse<SeoDetail>>(`/admin/seo/${id}/detail`),
     pages: (origin?: string) =>
-      api.get<any, ApiResponse<Array<{ type: string; label: string; pageId: number | null; title: string; url: string }>>>('/admin/seo/pages', { params: origin ? { origin } : {} }),
+      api.get<unknown, ApiResponse<Array<{ type: string; label: string; pageId: number | null; title: string; url: string }>>>('/admin/seo/pages', { params: origin ? { origin } : {} }),
     sync: (origin?: string) =>
-      api.post<any, ApiResponse<{ taskId: string; status: string }>>('/admin/seo/sync', origin ? { origin } : {}),
+      api.post<unknown, ApiResponse<{ taskId: string; status: string }>>('/admin/seo/sync', origin ? { origin } : {}),
     getSyncProgress: (taskId: string) =>
-      api.get<any, ApiResponse<SyncProgress>>(`/admin/seo/sync-progress/${taskId}`),
+      api.get<unknown, ApiResponse<SyncProgress>>(`/admin/seo/sync-progress/${taskId}`),
     geoFiles: () =>
-      api.get<any, ApiResponse<{ llmsTxt: string; llmsFullTxt: string; robotsTxt: string; sitemapXml: string }>>('/admin/seo/geo-files'),
-    generateGeoFiles: () =>
-      api.post<any, ApiResponse<Record<string, string>>>('/admin/seo/geo-files/generate'),
-    geoConfig: () =>
-      api.get<any, ApiResponse<{ intro: string; append: string }>>('/admin/seo/geo-config'),
-    saveGeoConfig: (data: { intro?: string; append?: string }) =>
-      api.post<any, ApiResponse<void>>('/admin/seo/geo-config', data),
+      api.get<unknown, ApiResponse<GeoFiles>>('/admin/seo/geo-files'),
+    publishGeoFiles: (changes: GeoChanges) =>
+      api.post<unknown, ApiResponse<GeoFiles>>('/admin/seo/geo-files', changes),
   },
 
   stats: {
+    visits: (page: number, size = 20, range?: string) =>
+      api.get<unknown, ApiResponse<PageResult<VisitSummary>>>('/admin/stats/visits', { params: {page, size, range} }),
+    uniqueVisitors: (range: string) =>
+      api.get<unknown, ApiResponse<number>>('/admin/stats/unique-visitors', { params: { range } }),
+    analytics: (range: string) =>
+      api.get<unknown, ApiResponse<Analytics>>('/admin/stats/analytics', { params: { range } }),
     dashboard: () =>
-      api.get<any, ApiResponse<DashboardStats>>('/admin/stats/dashboard'),
+      api.get<unknown, ApiResponse<DashboardStats>>('/admin/stats/dashboard'),
     weeklyTrend: () =>
-      api.get<any, ApiResponse<TrendPoint[]>>('/admin/stats/chart/weekly-trend'),
+      api.get<unknown, ApiResponse<TrendPoint[]>>('/admin/stats/chart/weekly-trend'),
     trafficTrend30d: () =>
-      api.get<any, ApiResponse<TrendPoint[]>>('/admin/stats/chart/traffic-trend-30d'),
+      api.get<unknown, ApiResponse<TrendPoint[]>>('/admin/stats/chart/traffic-trend-30d'),
     activityTrend: (range: string) =>
-      api.get<any, ApiResponse<ActivityPoint[]>>('/admin/stats/chart/activity-trend', { params: { range } }),
-    geoDistribution: (params: { scope: 'china' | 'world'; source: 'all' | 'visit' | 'lead' }) =>
-      api.get<any, ApiResponse<NameValueItem[]>>('/admin/stats/chart/geo-distribution', { params }),
+      api.get<unknown, ApiResponse<ActivityPoint[]>>('/admin/stats/chart/activity-trend', { params: { range } }),
+    geoDistribution: (params: { scope: 'china' | 'world'; source: 'visit' | 'lead'; range: string }) =>
+      api.get<unknown, ApiResponse<NameValueItem[]>>('/admin/stats/chart/geo-distribution', { params }),
     hourlyDistribution: () =>
-      api.get<any, ApiResponse<HourlyPoint[]>>('/admin/stats/chart/hourly-distribution'),
+      api.get<unknown, ApiResponse<HourlyPoint[]>>('/admin/stats/chart/hourly-distribution'),
     hourlyDistributionYesterday: () =>
-      api.get<any, ApiResponse<HourlyPoint[]>>('/admin/stats/chart/hourly-distribution-yesterday'),
+      api.get<unknown, ApiResponse<HourlyPoint[]>>('/admin/stats/chart/hourly-distribution-yesterday'),
     pageTypeDistribution: () =>
-      api.get<any, ApiResponse<NameValueItem[]>>('/admin/stats/chart/page-type-distribution'),
+      api.get<unknown, ApiResponse<NameValueItem[]>>('/admin/stats/chart/page-type-distribution'),
     pageUrlDistribution: () =>
-      api.get<any, ApiResponse<PageUrlItem[]>>('/admin/stats/chart/page-url-distribution'),
+      api.get<unknown, ApiResponse<PageUrlItem[]>>('/admin/stats/chart/page-url-distribution'),
     dailyViews: () =>
-      api.get<any, ApiResponse<NameValueItem[]>>('/admin/stats/chart/daily-views'),
+      api.get<unknown, ApiResponse<NameValueItem[]>>('/admin/stats/chart/daily-views'),
     leadSources: () =>
-      api.get<any, ApiResponse<NameValueItem[]>>('/admin/stats/chart/lead-sources'),
+      api.get<unknown, ApiResponse<NameValueItem[]>>('/admin/stats/chart/lead-sources'),
     monthlyLeadTrend: () =>
-      api.get<any, ApiResponse<MonthlyTrend[]>>('/admin/stats/chart/monthly-lead-trend'),
+      api.get<unknown, ApiResponse<MonthlyTrend[]>>('/admin/stats/chart/monthly-lead-trend'),
     monthlySubmissionTrend: () =>
-      api.get<any, ApiResponse<MonthlyTrend[]>>('/admin/stats/chart/monthly-submission-trend'),
+      api.get<unknown, ApiResponse<MonthlyTrend[]>>('/admin/stats/chart/monthly-submission-trend'),
     weeklyChatTrend: () =>
-      api.get<any, ApiResponse<ChatTrend[]>>('/admin/stats/chart/weekly-chat-trend'),
+      api.get<unknown, ApiResponse<ChatTrend[]>>('/admin/stats/chart/weekly-chat-trend'),
     contentCategories: () =>
-      api.get<any, ApiResponse<ContentCategory[]>>('/admin/stats/chart/content-categories'),
+      api.get<unknown, ApiResponse<ContentCategory[]>>('/admin/stats/chart/content-categories'),
     conversionFunnel: () =>
-      api.get<any, ApiResponse<NameValueItem[]>>('/admin/stats/chart/conversion-funnel'),
+      api.get<unknown, ApiResponse<NameValueItem[]>>('/admin/stats/chart/conversion-funnel'),
     leadPipeline: () =>
-      api.get<any, ApiResponse<{ stages: Array<{ status: string; label: string; count: number; recent: Array<{ id: number; name: string; company?: string; source: string; score: number }> }> }>>('/admin/stats/chart/lead-pipeline'),
+      api.get<unknown, ApiResponse<{ canReadLeads: boolean; stages: Array<{ status: string; label: string; count: number; recent: Array<{ id: number; name: string; company?: string; source: string; score: number }> }> }>>('/admin/stats/chart/lead-pipeline'),
   },
 
   envConfigs: {
     list: () =>
-      api.get<any, ApiResponse<Array<{ key: string; value: string }>>>('/admin/system/env-configs'),
+      api.get<unknown, ApiResponse<Array<{ key: string; value: string }>>>('/admin/system/env-configs'),
     update: (items: Array<{ key: string; value: string }>) =>
-      api.put<any, ApiResponse<void>>('/admin/system/env-configs', items),
+      api.put<unknown, ApiResponse<void>>('/admin/system/env-configs', items),
   },
 
   crypto: {
     publicKey: () =>
-      api.get<any, ApiResponse<{ algorithm: string; publicKey: string }>>('/admin/system/crypto/public-key'),
+      api.get<unknown, ApiResponse<{ algorithm: string; publicKey: string }>>('/admin/system/crypto/public-key'),
   },
 
   systemConfigs: {
     list: () =>
-      api.get<any, ApiResponse<SystemConfig[]>>('/admin/system-configs'),
+      api.get<unknown, ApiResponse<SystemConfig[]>>('/admin/system-configs'),
     get: (key: string) =>
-      api.get<any, ApiResponse<SystemConfig>>(`/admin/system-configs/${key}`),
+      api.get<unknown, ApiResponse<SystemConfig>>(`/admin/system-configs/${key}`),
     save: (data: Partial<SystemConfig>) =>
-      api.post<any, ApiResponse<SystemConfig>>('/admin/system-configs', data),
+      api.post<unknown, ApiResponse<SystemConfig>>('/admin/system-configs', data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/system-configs/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/system-configs/${id}`),
   },
 
   seoFiles: {
     getLlmsTxt: () =>
-      api.get<any, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-txt'),
+      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-txt'),
     saveLlmsTxt: (content: string) =>
-      api.post<any, ApiResponse<void>>('/admin/system/files/llms-txt', { content }),
+      api.post<unknown, ApiResponse<void>>('/admin/system/files/llms-txt', { content }),
     getLlmsFullTxt: () =>
-      api.get<any, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-full-txt'),
+      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-full-txt'),
     saveLlmsFullTxt: (content: string) =>
-      api.post<any, ApiResponse<void>>('/admin/system/files/llms-full-txt', { content }),
+      api.post<unknown, ApiResponse<void>>('/admin/system/files/llms-full-txt', { content }),
     getRobotsTxt: () =>
-      api.get<any, ApiResponse<{ content: string; path: string }>>('/admin/system/files/robots-txt'),
+      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/robots-txt'),
     saveRobotsTxt: (content: string) =>
-      api.post<any, ApiResponse<void>>('/admin/system/files/robots-txt', { content }),
+      api.post<unknown, ApiResponse<void>>('/admin/system/files/robots-txt', { content }),
     getSitemapXml: () =>
-      api.get<any, ApiResponse<{ content: string; path: string }>>('/admin/system/files/sitemap-xml'),
+      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/sitemap-xml'),
     saveSitemapXml: (content: string) =>
-      api.post<any, ApiResponse<void>>('/admin/system/files/sitemap-xml', { content }),
+      api.post<unknown, ApiResponse<void>>('/admin/system/files/sitemap-xml', { content }),
   },
 
   configFile: {
     get: () =>
-      api.get<any, ApiResponse<{ content: string; path: string }>>('/admin/system/config-file'),
+      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/config-file'),
     save: (content: string) =>
-      api.put<any, ApiResponse<void>>('/admin/system/config-file', { content }),
+      api.put<unknown, ApiResponse<void>>('/admin/system/config-file', { content }),
   },
 
   faqs: {
     list: (params: { page?: number; size?: number; keyword?: string; category?: string }) =>
-      api.get<any, ApiResponse<PageResult<Faq>>>('/admin/faqs', { params }),
+      api.get<unknown, ApiResponse<PageResult<Faq>>>('/admin/faqs', { params }),
     create: (data: Partial<Faq>) =>
-      api.post<any, ApiResponse<Faq>>('/admin/faqs', data),
+      api.post<unknown, ApiResponse<Faq>>('/admin/faqs', data),
     update: (id: number, data: Partial<Faq>) =>
-      api.put<any, ApiResponse<Faq>>(`/admin/faqs/${id}`, data),
+      api.put<unknown, ApiResponse<Faq>>(`/admin/faqs/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/faqs/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/faqs/${id}`),
   },
 
   knowledge: {
     listBases: () =>
-      aiApi.get('/memory/search', { params: { keyword: '', username: '' } }).then(() => ({ data: [{ id: 1, name: t('libUi.memory.baseName'), description: t('libUi.memory.baseDesc') }] })),
+      aiApi.post('/memory/search', { keyword: '', username: '' }).then(() => ({ data: [{ id: 1, name: t('libUi.memory.baseName'), description: t('libUi.memory.baseDesc') }] })),
     createBase: (data: { name: string; description?: string }) =>
       Promise.resolve({ data: { id: Date.now(), name: data.name, description: data.description || '' } }),
     updateBase: (id: number, data: { name?: string; description?: string }) =>
@@ -233,140 +241,140 @@ export const adminApi = {
     deleteDocument: (id: number) =>
       Promise.resolve({ data: null }),
     search: (kbId: number, query: string, limit?: number) =>
-      aiService.memory.search(query, '').then((r: any) => ({ data: r.results || [] })),
+      aiService.memory.search(query, '').then(r => ({ data: r.results || [] })),
     syncAll: () =>
-      api.post<any, ApiResponse<{ taskId: string; status: string }>>('/admin/ai/sync-all'),
+      api.post<unknown, ApiResponse<{ taskId: string; status: string }>>('/admin/ai/sync-all'),
     getSyncProgress: (taskId: string) =>
-      api.get<any, ApiResponse<SyncProgress>>(`/admin/ai/sync-progress/${taskId}`),
+      api.get<unknown, ApiResponse<SyncProgress>>(`/admin/ai/sync-progress/${taskId}`),
   },
 
   relatedContent: {
     list: (params: { type: string; page?: number; size?: number; keyword?: string }) =>
-      api.get<any, ApiResponse<PageResult<{ id: number; title: string; slug: string; summary: string; coverImage: string; type: string }>>>('/admin/related-content/list', { params }),
+      api.get<unknown, ApiResponse<PageResult<{ id: number; title: string; slug: string; summary: string; coverImage: string; type: string }>>>('/admin/related-content/list', { params }),
     batch: (params: { type: string; ids: string }) =>
-      api.get<any, ApiResponse<Array<{ id: number; title: string; slug: string; summary: string; coverImage: string; type: string }>>>('/admin/related-content/batch', { params }),
+      api.get<unknown, ApiResponse<Array<{ id: number; title: string; slug: string; summary: string; coverImage: string; type: string }>>>('/admin/related-content/batch', { params }),
   },
 
   forbiddenTopics: {
     list: () =>
-      api.get<any, any>('/admin/forbidden-topics'),
+      api.get<unknown, ApiResponse<ForbiddenTopic[]>>('/admin/forbidden-topics'),
     listEnabled: () =>
-      api.get<any, any>('/admin/forbidden-topics/enabled'),
+      api.get<unknown, ApiResponse<ForbiddenTopic[]>>('/admin/forbidden-topics/enabled'),
     get: (id: number) =>
-      api.get<any, any>(`/admin/forbidden-topics/${id}`),
-    create: (data: any) =>
-      api.post<any, any>('/admin/forbidden-topics', data),
-    update: (id: number, data: any) =>
-      api.put<any, any>(`/admin/forbidden-topics/${id}`, data),
+      api.get<unknown, ApiResponse<ForbiddenTopic>>(`/admin/forbidden-topics/${id}`),
+    create: (data: Partial<ForbiddenTopic>) =>
+      api.post<unknown, ApiResponse<ForbiddenTopic>>('/admin/forbidden-topics', data),
+    update: (id: number, data: Partial<ForbiddenTopic>) =>
+      api.put<unknown, ApiResponse<ForbiddenTopic>>(`/admin/forbidden-topics/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, any>(`/admin/forbidden-topics/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/forbidden-topics/${id}`),
     listExamples: (topicId: number) =>
-      api.get<any, any>(`/admin/forbidden-topics/${topicId}/examples`),
-    createExample: (topicId: number, data: any) =>
-      api.post<any, any>(`/admin/forbidden-topics/${topicId}/examples`, data),
-    updateExample: (topicId: number, id: number, data: any) =>
-      api.put<any, any>(`/admin/forbidden-topics/${topicId}/examples/${id}`, data),
+      api.get<unknown, ApiResponse<ForbiddenTopicExample[]>>(`/admin/forbidden-topics/${topicId}/examples`),
+    createExample: (topicId: number, data: Partial<ForbiddenTopicExample>) =>
+      api.post<unknown, ApiResponse<ForbiddenTopicExample>>(`/admin/forbidden-topics/${topicId}/examples`, data),
+    updateExample: (topicId: number, id: number, data: Partial<ForbiddenTopicExample>) =>
+      api.put<unknown, ApiResponse<ForbiddenTopicExample>>(`/admin/forbidden-topics/${topicId}/examples/${id}`, data),
     deleteExample: (topicId: number, id: number) =>
-      api.delete<any, any>(`/admin/forbidden-topics/${topicId}/examples/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/forbidden-topics/${topicId}/examples/${id}`),
     detect: (userInput: string) =>
-      api.post<any, any>('/admin/forbidden-topics/detect', { user_input: userInput }),
+      api.post<unknown, ApiResponse<Record<string, unknown>>>('/admin/forbidden-topics/detect', { user_input: userInput }),
   },
 
   contacts: {
     list: () =>
-      api.get<any, ApiResponse<ContactInfo[]>>('/admin/contacts'),
+      api.get<unknown, ApiResponse<ContactInfo[]>>('/admin/contacts'),
     create: (data: { type: string; value: string; icon?: string; sortOrder?: number }) =>
-      api.post<any, ApiResponse<ContactInfo>>('/admin/contacts', data),
+      api.post<unknown, ApiResponse<ContactInfo>>('/admin/contacts', data),
     update: (id: number, data: { type: string; value: string; icon?: string; sortOrder?: number }) =>
-      api.put<any, ApiResponse<ContactInfo>>(`/admin/contacts/${id}`, data),
+      api.put<unknown, ApiResponse<ContactInfo>>(`/admin/contacts/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/contacts/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/contacts/${id}`),
   },
 
   homeSections: {
-    list: () => api.get<any, ApiResponse<HomeSection[]>>('/admin/home/sections'),
-    get: (id: number) => api.get<any, ApiResponse<HomeSection>>(`/admin/home/sections/${id}`),
-    create: (data: Partial<HomeSection>) => api.post<any, ApiResponse<HomeSection>>('/admin/home/sections', data),
-    update: (id: number, data: Partial<HomeSection>) => api.put<any, ApiResponse<HomeSection>>(`/admin/home/sections/${id}`, data),
-    delete: (id: number) => api.delete<any, ApiResponse<void>>(`/admin/home/sections/${id}`),
-    reorder: (ids: number[]) => api.put<any, ApiResponse<void>>('/admin/home/sections/reorder', { ids }),
+    list: () => api.get<unknown, ApiResponse<HomeSection[]>>('/admin/home/sections'),
+    get: (id: number) => api.get<unknown, ApiResponse<HomeSection>>(`/admin/home/sections/${id}`),
+    create: (data: Partial<HomeSection>) => api.post<unknown, ApiResponse<HomeSection>>('/admin/home/sections', data),
+    update: (id: number, data: Partial<HomeSection>) => api.put<unknown, ApiResponse<HomeSection>>(`/admin/home/sections/${id}`, data),
+    delete: (id: number) => api.delete<unknown, ApiResponse<void>>(`/admin/home/sections/${id}`),
+    reorder: (ids: number[]) => api.put<unknown, ApiResponse<void>>('/admin/home/sections/reorder', { ids }),
   },
 
   coreModules: {
     list: (params: { page?: number; size?: number; keyword?: string }) =>
-      api.get<any, ApiResponse<PageResult<CoreModule>>>('/admin/core-modules', { params }),
+      api.get<unknown, ApiResponse<PageResult<CoreModule>>>('/admin/core-modules', { params }),
     all: () =>
-      api.get<any, ApiResponse<CoreModule[]>>('/admin/core-modules/all'),
+      api.get<unknown, ApiResponse<CoreModule[]>>('/admin/core-modules/all'),
     get: (id: number) =>
-      api.get<any, ApiResponse<CoreModule>>(`/admin/core-modules/${id}`),
+      api.get<unknown, ApiResponse<CoreModule>>(`/admin/core-modules/${id}`),
     create: (data: Partial<CoreModule>) =>
-      api.post<any, ApiResponse<CoreModule>>('/admin/core-modules', data),
+      api.post<unknown, ApiResponse<CoreModule>>('/admin/core-modules', data),
     update: (id: number, data: Partial<CoreModule>) =>
-      api.put<any, ApiResponse<CoreModule>>(`/admin/core-modules/${id}`, data),
+      api.put<unknown, ApiResponse<CoreModule>>(`/admin/core-modules/${id}`, data),
     delete: (id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/core-modules/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/core-modules/${id}`),
     reorder: (ids: number[]) =>
-      api.put<any, ApiResponse<void>>('/admin/core-modules/reorder', { ids }),
+      api.put<unknown, ApiResponse<void>>('/admin/core-modules/reorder', { ids }),
     batchStatus: (ids: number[], status: number) =>
-      api.post<any, ApiResponse<void>>('/admin/core-modules/batch-status', { ids, status }),
+      api.post<unknown, ApiResponse<void>>('/admin/core-modules/batch-status', { ids, status }),
   },
 
   content: {
     list: (moduleKey: string, params: { page?: number; size?: number; keyword?: string; categoryId?: number }) =>
-      api.get<any, ApiResponse<PageResult<any>>>(`/admin/content/${moduleKey}`, { params }),
+      api.get<unknown, ApiResponse<PageResult<ContentItem>>>(`/admin/content/${moduleKey}`, { params }),
     get: (moduleKey: string, id: number) =>
-      api.get<any, ApiResponse<any>>(`/admin/content/${moduleKey}/${id}`),
-    create: (moduleKey: string, data: any) =>
-      api.post<any, ApiResponse<any>>(`/admin/content/${moduleKey}`, data),
-    update: (moduleKey: string, id: number, data: any) =>
-      api.put<any, ApiResponse<any>>(`/admin/content/${moduleKey}/${id}`, data),
+      api.get<unknown, ApiResponse<ContentItem>>(`/admin/content/${moduleKey}/${id}`),
+    create: (moduleKey: string, data: Partial<ContentItem>) =>
+      api.post<unknown, ApiResponse<ContentItem>>(`/admin/content/${moduleKey}`, data),
+    update: (moduleKey: string, id: number, data: Partial<ContentItem>) =>
+      api.put<unknown, ApiResponse<ContentItem>>(`/admin/content/${moduleKey}/${id}`, data),
     delete: (moduleKey: string, id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/content/${moduleKey}/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/${id}`),
     batchDelete: (moduleKey: string, ids: number[]) =>
-      api.post<any, ApiResponse<void>>(`/admin/content/${moduleKey}/batch-delete`, ids),
+      api.post<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/batch-delete`, ids),
     batchStatus: (moduleKey: string, ids: number[], status: number) =>
-      api.post<any, ApiResponse<void>>(`/admin/content/${moduleKey}/batch-status`, { ids, status }),
+      api.post<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/batch-status`, { ids, status }),
     move: (moduleKey: string, id: number, targetId: number, position: 'before' | 'after', categoryId?: number) =>
-      api.put<any, ApiResponse<void>>(`/admin/content/${moduleKey}/${id}/move`, null, { params: { targetId, position, categoryId } }),
+      api.put<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/${id}/move`, null, { params: { targetId, position, categoryId } }),
   },
 
   contentCategories: {
     list: (moduleKey: string) =>
-      api.get<any, ApiResponse<ContentModuleCategory[]>>(`/admin/content/${moduleKey}/categories`),
+      api.get<unknown, ApiResponse<ContentModuleCategory[]>>(`/admin/content/${moduleKey}/categories`),
     get: (moduleKey: string, id: number) =>
-      api.get<any, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories/${id}`),
+      api.get<unknown, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories/${id}`),
     create: (moduleKey: string, data: Partial<ContentModuleCategory>) =>
-      api.post<any, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories`, data),
+      api.post<unknown, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories`, data),
     update: (moduleKey: string, id: number, data: Partial<ContentModuleCategory>) =>
-      api.put<any, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories/${id}`, data),
+      api.put<unknown, ApiResponse<ContentModuleCategory>>(`/admin/content/${moduleKey}/categories/${id}`, data),
     delete: (moduleKey: string, id: number) =>
-      api.delete<any, ApiResponse<void>>(`/admin/content/${moduleKey}/categories/${id}`),
+      api.delete<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/categories/${id}`),
     reorder: (moduleKey: string, ids: number[]) =>
-      api.put<any, ApiResponse<void>>(`/admin/content/${moduleKey}/categories/reorder`, { ids }),
+      api.put<unknown, ApiResponse<void>>(`/admin/content/${moduleKey}/categories/reorder`, { ids }),
   },
 
   homeFooter: {
-    get: () => api.get<any, ApiResponse<SystemConfig>>('/admin/home/footer'),
-    save: (data: FooterConfig) => api.put<any, ApiResponse<SystemConfig>>('/admin/home/footer', data),
+    get: () => api.get<unknown, ApiResponse<SystemConfig>>('/admin/home/footer'),
+    save: (data: FooterConfig) => api.put<unknown, ApiResponse<SystemConfig>>('/admin/home/footer', data),
   },
 
   aboutSections: {
-    list: () => api.get<any, ApiResponse<AboutSection[]>>('/admin/about/sections'),
-    get: (id: number) => api.get<any, ApiResponse<AboutSection>>(`/admin/about/sections/${id}`),
-    create: (data: Partial<AboutSection>) => api.post<any, ApiResponse<AboutSection>>('/admin/about/sections', data),
-    update: (id: number, data: Partial<AboutSection>) => api.put<any, ApiResponse<AboutSection>>(`/admin/about/sections/${id}`, data),
-    delete: (id: number) => api.delete<any, ApiResponse<void>>(`/admin/about/sections/${id}`),
-    reorder: (ids: number[]) => api.put<any, ApiResponse<void>>('/admin/about/sections/reorder', { ids }),
+    list: () => api.get<unknown, ApiResponse<AboutSection[]>>('/admin/about/sections'),
+    get: (id: number) => api.get<unknown, ApiResponse<AboutSection>>(`/admin/about/sections/${id}`),
+    create: (data: Partial<AboutSection>) => api.post<unknown, ApiResponse<AboutSection>>('/admin/about/sections', data),
+    update: (id: number, data: Partial<AboutSection>) => api.put<unknown, ApiResponse<AboutSection>>(`/admin/about/sections/${id}`, data),
+    delete: (id: number) => api.delete<unknown, ApiResponse<void>>(`/admin/about/sections/${id}`),
+    reorder: (ids: number[]) => api.put<unknown, ApiResponse<void>>('/admin/about/sections/reorder', { ids }),
   },
 
   ai: {
     getConversations: (params: { page?: number; size?: number }) =>
-      aiService.sessions.list().then((r: any) => ({ data: r, total: 0 })),
+      aiService.sessions.list().then(r => ({ data: r, total: 0 })),
     getMessages: (sessionId: string) =>
-      aiService.sessions.history(sessionId).then((r: any) => r.messages || r),
+      aiService.sessions.review(sessionId).then(r => r.messages),
     getConfig: () =>
       aiService.config.get(),
-    updateConfig: (data: any) =>
+    updateConfig: (data: ConfigUpdateRequest) =>
       aiService.config.update(data),
     searchMemory: (keyword: string) =>
       aiService.memory.search(keyword, ''),
@@ -378,13 +386,20 @@ export const adminApi = {
       aiService.stats.tokenLogs(),
     listModels: () =>
       aiService.models.list(),
+    // Legacy extension path has no controller in this edition. Validate before consuming.
     getFacts: () =>
-      api.get<any, any>('/admin/facts'),
-    createFact: (data: any) =>
-      api.post<any, any>('/admin/facts', data),
-    updateFact: (id: number, data: any) =>
-      api.put<any, any>(`/admin/facts/${id}`, data),
+      api.get<unknown, unknown>('/admin/facts'),
+    createFact: (data: Record<string, unknown>) =>
+      api.post<unknown, unknown>('/admin/facts', data),
+    updateFact: (id: number, data: Record<string, unknown>) =>
+      api.put<unknown, unknown>(`/admin/facts/${id}`, data),
     deleteFact: (id: number) =>
-      api.delete<any, any>(`/admin/facts/${id}`),
+      api.delete<unknown, unknown>(`/admin/facts/${id}`),
   },
 };
+
+export interface Analytics {
+  uv: number; downloads: number; whitepapers: number; questions: number; canReadLeads: boolean;
+  channels: { domain: string; ai: boolean; visits: number }[];
+  pages: { path: string; visits: number; leads?: number }[];
+}

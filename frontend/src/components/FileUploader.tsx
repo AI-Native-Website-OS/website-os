@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useRef, useState } from 'react';
 import { Upload, X, FileText, Clock } from 'lucide-react';
@@ -78,7 +79,7 @@ export default function FileUploader({ filePath, fileName, file, onFileSelect, o
           {!isPending && filePath && (
             <a href={getFilePreviewUrl(filePath)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline flex-shrink-0">{t('adminComp.preview')}</a>
           )}
-          <button onClick={handleRemove} className="p-0.5 text-gray-400 hover:text-red-500 flex-shrink-0">
+          <button aria-label={buttonLabel('publicComp.remove')} onClick={handleRemove} className="p-0.5 text-gray-400 hover:text-red-500 flex-shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>

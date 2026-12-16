@@ -1,3 +1,4 @@
+import { zh as titles } from '@/i18n/parts/pageTitles';
 import type { Metadata } from 'next';
 import { AuthProvider } from '@/hooks/useAuth';
 
@@ -11,8 +12,8 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: {
-    default: '官网',
-    template: '%s - 官网',
+    default: titles.website,
+    template: '%s - ' + titles.website,
   },
   icons: {
     icon: '/logo-lable.png',
@@ -49,14 +50,8 @@ export default function RootLayout({
           '}catch(e){}',
           '}',
           'try{',
-          'var mode=null,color=null;',
-          'var x=new XMLHttpRequest();',
-          'x.open("GET","/api/home/theme",false);',
-          'try{x.send(null);}catch(e){}',
-          'if(x.status===200){',
-          'try{var d=JSON.parse(x.responseText);if(d&&d.data){mode=d.data.themeMode;color=d.data.primaryColor;}}catch(e){}',
-          '}',
-          'applyTheme(mode,color);',
+          'var theme=JSON.parse(sessionStorage.getItem("public-theme")||"null");',
+          'if(theme)applyTheme(theme.themeMode,theme.primaryColor);',
           '}catch(e){}',
           '})();',
         ].join('') }} />

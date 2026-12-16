@@ -84,7 +84,7 @@ public class AdminAIController {
             log.info("Knowledge sync completed: total={}, success={}, fail={}",
                     sp.getTotal(), sp.getSuccess(), sp.getFail());
         } catch (Exception e) {
-            sp.error(e.getMessage());
+            sp.error("同步失败，请联系管理员检查服务日志");
             log.error("Knowledge sync failed: {}", e.getMessage());
         }
     }

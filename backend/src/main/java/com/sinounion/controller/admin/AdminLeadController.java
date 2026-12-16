@@ -5,17 +5,16 @@ import com.sinounion.common.Result;
 import com.sinounion.dto.MergeLeadsDTO;
 import com.sinounion.entity.Lead;
 import com.sinounion.entity.LeadActivity;
-import com.sinounion.entity.User;
 import com.sinounion.mapper.UserMapper;
 import com.sinounion.service.LeadService;
+import com.sinounion.security.LeadAccess;
+import java.util.Map;
 import com.sinounion.vo.DuplicateGroupVO;
 import com.sinounion.vo.LeadFilterOptionsVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletResponse;
@@ -30,6 +29,14 @@ public class AdminLeadController {
 
     private final LeadService leadService;
     private final UserMapper userMapper;
+    private final LeadAccess access;
+
+    @GetMapping("/assignees")
+    @PreAuthorize("hasAuthority('lead:assign')")
+    public Result<List<Map<String, Object>>> assignees() {
+        access.requireAdmin();
+        return Result.success(userMapper.findSalesAssignees());
+    }
 
     @Operation(summary = "获取线索列表")
     @GetMapping
@@ -138,14 +145,8 @@ public class AdminLeadController {
     @Operation(summary = "合并线索")
     @PostMapping("/merge")
     @PreAuthorize("hasAuthority('lead:update')")
-    public Result<Lead> merge(@Valid @RequestBody MergeLeadsDTO dto, Authentication authentication) {
-        Long operatorId = null;
-        if (authentication != null && authentication.getPrincipal() instanceof UserDetails) {
-            UserDetails userDetails = (UserDetails) authentication.getPrincipal();
-            User user = userMapper.findByUsername(userDetails.getUsername());
-            if (user != null) operatorId = user.getId();
-        }
-        return Result.success(leadService.mergeLeads(dto.getPrimaryId(), dto.getMergedIds(), dto.getCondition(), operatorId));
+    public Result<Lead> merge(@Valid @RequestBody MergeLeadsDTO dto) {
+        return Result.success(leadService.mergeLeads(dto.getPrimaryId(), dto.getMergedIds(), dto.getCondition(), access.actorId()));
     }
 
     @Operation(summary = "导出线索")

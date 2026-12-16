@@ -33,12 +33,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String token = getTokenFromRequest(request);
-        if (token == null) {
-            token = request.getParameter("token");
-        }
 
         if (StringUtils.hasText(token)) {
-            if (jwtUtils.validateToken(token)) {
+            if (jwtUtils.validateToken(token) && !"refresh".equals(jwtUtils.getClaim(token, "type"))) {
                 String username = jwtUtils.getUsername(token);
                 UserDetails userDetails = null;
                 try {

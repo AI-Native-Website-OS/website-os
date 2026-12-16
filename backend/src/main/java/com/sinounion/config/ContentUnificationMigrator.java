@@ -20,7 +20,7 @@ import java.util.Map;
 /**
  * 一次性内容统一迁移器（幂等）：
  * 将内置产品/方案/案例/资源及其分类/关联内容迁移到通用 content_items / content_categories，
- * 并重映射 faqs.product_id，成功后删除旧表。
+ * 并重映射 faqs.product_id，保留旧表供对账与回退。
  * 仅当旧表存在且 content_items 尚无内置模块数据时执行。
  */
 @Slf4j
@@ -61,14 +61,13 @@ public class ContentUnificationMigrator implements ApplicationRunner {
             }
             log.info("[ContentUnification] 开始迁移内置产品/方案/案例/资源到通用内容引擎");
             transactionTemplate.executeWithoutResult(status -> doMigrate());
-            log.info("[ContentUnification] 迁移完成，旧表已清理");
+            log.info("[ContentUnification] 迁移完成，旧表已保留");
         } catch (Exception e) {
-            log.error("[ContentUnification] 迁移失败（原数据未受影响，可在修复后重启重试）", e);
+            throw new IllegalStateException("Content migration failed. Check the legacy schema before retrying.", e);
         }
     }
 
     private void doMigrate() {
-        ensureContentItemColumns();
         ensureSystemModules();
 
         Map<Long, Long> productLineMap = migrateCategories("product_lines", "products", "产品线");
@@ -103,31 +102,10 @@ public class ContentUnificationMigrator implements ApplicationRunner {
 
         migrateSolutionProducts(solutionMap, productMap);
         migrateFaqProducts(productMap);
-
-        dropOldTables();
     }
 
     private static Object[] rel(String column, String targetModule, Map<Long, Long> targetMap) {
         return new Object[]{column, targetModule, targetMap};
-    }
-
-    private void ensureContentItemColumns() {
-        String[][] cols = {
-                {"scheduled_at", "TIMESTAMP"},
-                {"published_at", "TIMESTAMP"},
-                {"is_top", "INT DEFAULT 0"},
-                {"author", "VARCHAR(100)"},
-                {"source", "VARCHAR(100)"},
-                {"download_count", "INT DEFAULT 0"},
-                {"require_form", "INT DEFAULT 0"},
-        };
-        for (String[] c : cols) {
-            try {
-                jdbcTemplate.execute("ALTER TABLE content_items ADD COLUMN IF NOT EXISTS " + c[0] + " " + c[1]);
-            } catch (Exception e) {
-                log.warn("[ContentUnification] add column {}.{} failed: {}", "content_items", c[0], e.getMessage());
-            }
-        }
     }
 
     private void ensureSystemModules() {
@@ -540,27 +518,9 @@ public class ContentUnificationMigrator implements ApplicationRunner {
         });
     }
 
-    private void dropOldTables() {
-        String[] tables = {"solution_products", "resources", "cases", "solutions", "industries", "products", "product_lines", "resource_categories"};
-        for (String t : tables) {
-            try {
-                jdbcTemplate.execute("DROP TABLE IF EXISTS " + t);
-                log.info("[ContentUnification] dropped table {}", t);
-            } catch (Exception e) {
-                log.warn("[ContentUnification] drop {} failed: {}", t, e.getMessage());
-            }
-        }
-    }
-
     private boolean tableExists(String tableName) {
-        try {
-            Integer c = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
-                    Integer.class, tableName.toLowerCase());
-            return c != null && c > 0;
-        } catch (Exception e) {
-            return false;
-        }
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT to_regclass(?) IS NOT NULL", Boolean.class, "public." + tableName));
     }
 
     private static boolean hasText(String s) {

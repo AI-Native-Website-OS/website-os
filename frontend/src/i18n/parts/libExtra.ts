@@ -95,6 +95,8 @@ export const zh: Record<string, any> = {
     },
     auth: {
       loginFailed: '登录失败',
+      restoreFailed: '暂时无法恢复登录状态，请检查网络后重试。',
+      logoutFailed: '退出未完成，请检查网络后重试。',
       registerFailed: '注册失败',
       codeFailed: '验证码发送失败',
     },
@@ -213,6 +215,8 @@ export const en: Record<string, any> = {
     },
     auth: {
       loginFailed: 'Login failed',
+      restoreFailed: 'Unable to restore your session. Check your connection and retry.',
+      logoutFailed: 'Sign out failed. Check your connection and retry.',
       registerFailed: 'Registration failed',
       codeFailed: 'Failed to send verification code',
     },

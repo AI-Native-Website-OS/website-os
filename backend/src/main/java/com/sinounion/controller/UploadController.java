@@ -131,7 +131,7 @@ public class UploadController {
 
         } catch (IOException e) {
             log.error("Upload failed: {}", e.getMessage(), e);
-            return Result.error("文件上传失败: " + e.getMessage());
+            return Result.error("文件上传失败");
         }
     }
 

@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useEffect, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
@@ -71,9 +72,9 @@ export default function AdminRoles() {
                 <td className="py-3 px-4 text-center">
                   {isSuperAdmin ? (
                     <div className="flex items-center justify-center gap-2">
-                      <button onClick={() => { setEditing(item); setShowForm(true); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
+                      <button aria-label={buttonLabel('publicComp.edit')} onClick={() => { setEditing(item); setShowForm(true); }} className="p-1 text-gray-500 hover:text-black"><Pencil className="w-4 h-4" /></button>
                       <button onClick={() => router.push(`/admin/permissions?role=${item.code}`)} className="p-1 text-gray-500 hover:text-blue-600" title={t('admin.ui.roles.configPerm')}><Shield className="w-4 h-4" /></button>
-                      <button onClick={() => handleDelete(item.code)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
+                      <button aria-label={buttonLabel('publicComp.delete')} onClick={() => handleDelete(item.code)} className="p-1 text-gray-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   ) : (
                     <span className="text-xs text-gray-300">-</span>

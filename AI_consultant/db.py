@@ -1,3 +1,4 @@
+from fallback_log import warn_fallback
 import os
 from contextlib import contextmanager
 from functools import lru_cache
@@ -75,7 +76,8 @@ def _load_all_system_secrets():
                 text("SELECT secret_key, secret_value FROM system_secrets")
             ).fetchall()
         return {r[0]: r[1] for r in rows}, True
-    except Exception:
+    except Exception as exc:
+        warn_fallback("settings.load", exc)
         return {}, False
 
 
@@ -117,10 +119,11 @@ def get_redis():
                 username=REDIS_USER,
                 password=REDIS_PASSWORD,
                 db=int(REDIS_DATABASE),
-                decode_responses=True,
+                decode_responses=True, socket_connect_timeout=2, socket_timeout=3,
             )
             _redis_client.ping()
-        except Exception:
+        except Exception as exc:
+            warn_fallback("cache.connect", exc)
             _redis_client = None
     return _redis_client
 
@@ -132,8 +135,8 @@ def cache_active_session(session_id: str):
     if r:
         try:
             r.set("active_session", session_id)
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("session.cache", fallback_error)
 
 
 def get_cached_active_session() -> str | None:
@@ -141,8 +144,8 @@ def get_cached_active_session() -> str | None:
     if r:
         try:
             return r.get("active_session")
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("session.read", fallback_error)
     return None
 
 
@@ -155,8 +158,8 @@ def cache_short_term(session_id: str, entry: dict):
             r.lpush(key, json.dumps(entry, ensure_ascii=False))
             r.ltrim(key, 0, 19)
             r.expire(key, 86400)
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("short_term.cache", fallback_error)
 
 
 def get_cached_short_term(session_id: str) -> list:
@@ -165,10 +168,12 @@ def get_cached_short_term(session_id: str) -> list:
         try:
             import json
             key = f"short_term:{session_id}"
-            items = r.lrange(key, 0, -1)
-            return [json.loads(i) for i in items]
-        except Exception:
-            pass
+            entries = [json.loads(i) for i in r.lrange(key, 0, 19)]
+            if not all(isinstance(entry, dict) for entry in entries):
+                raise ValueError("invalid cache entry")
+            return entries
+        except Exception as fallback_error:
+            warn_fallback("short_term.read", fallback_error)
     return []
 
 
@@ -181,5 +186,5 @@ def clear_short_term_cache(session_id: str = ""):
             else:
                 for k in r.scan_iter("short_term:*"):
                     r.delete(k)
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("short_term.clear", fallback_error)

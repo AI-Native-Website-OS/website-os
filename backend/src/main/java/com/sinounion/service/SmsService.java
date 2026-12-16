@@ -29,9 +29,9 @@ import java.util.concurrent.TimeUnit;
  *   sms_sign_name          短信签名
  *   sms_template_code      短信模板 Code
  *
- * 未配置短信（Key 为空）时进入开发兜底模式：验证码直接返回给调用方并打印日志，
+ * 未配置短信（Key 为空）时进入开发兜底模式：验证码直接返回给调用方，
  * 便于本地联调；配置后走阿里云官方 SDK（dysmsapi20170525）发送真实短信，
- * 发送失败时抛出携带阿里云错误信息的 BusinessException，不再伪装成开发模式。
+ * 发送失败时抛出通用 BusinessException，不再伪装成开发模式。
  */
 @Slf4j
 @Service
@@ -74,9 +74,8 @@ public class SmsService {
 
         boolean sent = sendSms(phone, code);
 
-        // 开发兜底：未配置短信服务时，验证码直接返回并在日志打印
+        // 开发兜底：未配置短信服务时，验证码直接返回
         if (!sent) {
-            log.info("[SMS-DEV] 验证码 for {}: {}", phone, code);
             return code;
         }
         return null;
@@ -99,7 +98,7 @@ public class SmsService {
 
     /**
      * 发送短信。返回 false 表示未配置短信服务（进入开发兜底模式）；
-     * 已配置但阿里云调用失败时抛出 BusinessException（携带阿里云错误信息），不会伪装成开发模式。
+     * 已配置但阿里云调用失败时抛出 BusinessException，不会伪装成开发模式。
      */
     private boolean sendSms(String phone, String code) {
         String accessKeyId = getConfig(KEY_ACCESS_KEY_ID);
@@ -125,18 +124,17 @@ public class SmsService {
             SendSmsResponse resp = createClient(accessKeyId, accessKeySecret)
                     .sendSmsWithOptions(request, new RuntimeOptions());
             SendSmsResponseBody body = resp.getBody();
-            log.info("[SMS] 阿里云返回 Code={}, Message={}, BizId={}", body.getCode(), body.getMessage(), body.getBizId());
             if (!"OK".equals(body.getCode())) {
-                throw new BusinessException("短信发送失败：" + body.getMessage() + "（" + body.getCode() + "）");
+                throw new BusinessException("短信发送失败");
             }
             return true;
         } catch (TeaException e) {
-            log.error("短信发送失败：code={}, message={}", e.getCode(), e.getMessage(), e);
-            throw new BusinessException("短信发送失败：" + e.getMessage());
+            log.error("短信发送失败");
+            throw new BusinessException("短信发送失败");
         } catch (BusinessException be) {
             throw be;
         } catch (Exception e) {
-            log.error("短信发送失败：{}", e.getMessage(), e);
+            log.error("短信发送失败");
             throw new BusinessException("短信发送失败，请稍后重试");
         }
     }
@@ -150,7 +148,7 @@ public class SmsService {
         try {
             return new Client(config);
         } catch (Exception e) {
-            throw new BusinessException("短信客户端初始化失败：" + e.getMessage());
+            throw new BusinessException("短信客户端初始化失败");
         }
     }
 

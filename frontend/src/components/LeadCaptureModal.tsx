@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
@@ -124,7 +125,7 @@ export default function LeadCaptureModal({
                   {interestArea ? t('publicComp.followingInterest', { area: interestArea }) : t('publicComp.leaveContactForConsult')}
                 </p>
               </div>
-              <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-full transition-colors">
+              <button aria-label={buttonLabel('publicComp.close')} onClick={onClose} className="p-1 hover:bg-gray-100 rounded-full transition-colors">
                 <X className="w-5 h-5 text-gray-500" />
               </button>
             </div>

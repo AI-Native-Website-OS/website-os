@@ -103,24 +103,24 @@ export default function AboutPage() {
   }, []);
 
   useEffect(() => {
+    if (loading) return;
+    let frame = 0;
     const scrollToContact = () => {
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(frame);
+      if (window.location.hash !== '#contact') return;
+      frame = requestAnimationFrame(() => {
         const el = document.getElementById('contact');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ behavior: 'instant', block: 'start' });
       });
     };
-
-    if (!loading && window.location.hash === '#contact') {
-      scrollToContact();
-    }
-
-    const onHashChange = () => {
-      if (window.location.hash === '#contact') {
-        scrollToContact();
-      }
+    scrollToContact();
+    window.addEventListener('hashchange', scrollToContact);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('hashchange', scrollToContact);
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
   }, [loading]);
 
   if (loading) {
@@ -209,10 +209,10 @@ export default function AboutPage() {
 
         {/* 5. 联系我们 */}
         {contactItems.length > 0 && (
-          <section id="contact" className="py-24 bg-gray-50">
+          <section id="contact" tabIndex={-1} aria-labelledby="contact-title" className="scroll-mt-16 py-16 bg-gray-50">
             <div className="max-w-[90rem] mx-auto px-6">
               <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className="section-header">
-                <h2 className="section-title">{t('about.contactTitle')}</h2>
+                <h2 id="contact-title" className="section-title">{t('about.contactTitle')}</h2>
                 <p className="section-subtitle mx-auto">{t('publicPages.about.contactSubtitle')}</p>
               </motion.div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-5xl mx-auto">

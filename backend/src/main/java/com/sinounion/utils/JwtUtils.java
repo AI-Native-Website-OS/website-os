@@ -41,6 +41,7 @@ public class JwtUtils {
         claims.put("role", role);
         claims.put("tokenVersion", tokenVersion != null ? tokenVersion : 0);
         claims.put("type", "refresh");
+        claims.put("jti", java.util.UUID.randomUUID().toString());
         return createToken(claims, username, refreshExpiration);
     }
 

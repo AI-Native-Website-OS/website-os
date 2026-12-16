@@ -1,9 +1,10 @@
+import { zh as titles } from '@/i18n/parts/pageTitles';
 import type { Metadata } from 'next';
 import PublicLayout from './public-layout';
 
 export const metadata: Metadata = {
   title: {
-    default: '首页',
+    default: titles.home,
     template: '%s',
   },
 };

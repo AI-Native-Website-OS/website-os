@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useRef, useState } from 'react';
 import { Upload, X, ImageIcon, Loader2 } from 'lucide-react';
@@ -70,7 +71,7 @@ export default function MultiImageUploader({ images, onChange, uploadType = 'tem
           <div key={i} className="relative group">
             <img src={getImageUrl(url)} alt="" className="h-20 w-32 object-cover rounded-md border border-gray-200" />
             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-md flex items-center justify-center">
-              <button type="button" onClick={() => removeImage(i)} className="p-1.5 bg-white rounded-full text-gray-700 hover:text-red-600">
+              <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeImage(i)} className="p-1.5 bg-white rounded-full text-gray-700 hover:text-red-600">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>

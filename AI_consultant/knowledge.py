@@ -1,5 +1,7 @@
+from fallback_log import warn_fallback
 import io
 import os
+import math
 import json
 import re
 import base64
@@ -15,8 +17,8 @@ import httpx
 from urllib.parse import urlparse
 from sqlalchemy import text as sa_text, select, delete as sa_delete
 
-from models import KnowledgeBase, KnowledgeDocument, KnowledgeChunk, Base
-from db import _engine as get_db_engine, get_db, get_redis
+from models import KnowledgeBase, KnowledgeDocument, KnowledgeChunk
+from db import get_db, get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +88,13 @@ class EmbeddingClient:
         try:
             val = r.get(self._cache_key(text))
             if val:
-                return json.loads(val)
-        except Exception:
-            pass
+                vec = json.loads(val)
+                if (not isinstance(vec, list) or len(vec) != self.dimension or
+                        not all(type(x) in (float, int) and math.isfinite(x) for x in vec)):
+                    raise ValueError("invalid embedding")
+                return vec
+        except Exception as fallback_error:
+            warn_fallback("embedding.read", fallback_error)
         return None
 
     def _set_cache(self, text: str, emb: List[float]):
@@ -97,8 +103,8 @@ class EmbeddingClient:
             return
         try:
             r.setex(self._cache_key(text), self._cache_ttl, json.dumps(emb))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("embedding.cache", fallback_error)
 
     def _post(self, texts: List[str]) -> dict:
         url = f"{self.base_url}/embeddings"
@@ -438,8 +444,8 @@ def _allowed_media_hosts(backend_base_url: str) -> set:
             host = (urlparse(backend_base_url).hostname or "").lower()
             if host:
                 hosts.add(host)
-        except ValueError:
-            pass
+        except ValueError as fallback_error:
+            warn_fallback("catalog.host", fallback_error)
     return hosts
 
 
@@ -616,8 +622,8 @@ def count_tokens(text: str) -> int:
     if enc is not None:
         try:
             return len(enc.encode(text, disallowed_special=()))
-        except Exception:
-            pass
+        except Exception as fallback_error:
+            warn_fallback("tokens.estimate", fallback_error)
     return _heuristic_tokens(text)
 
 
@@ -673,78 +679,20 @@ def trim_to_tokens(text: str, budget: int, mode: str = "head") -> str:
 # ═══════════════════════════════════════════════════════════════
 #  3. 知识库引擎（参考 Dify Pipeline 设计）
 # ═══════════════════════════════════════════════════════════════
+# PostgreSQL may reorder WHERE predicates. Guard the distance operator itself so
+# that an incompatible archived embedding cannot abort the entire search.
+_VECTOR_SIMILARITY = (
+    "CASE WHEN vector_dims(kc.embedding) = vector_dims(CAST(:query_emb AS vector)) "
+    "THEN 1 - (kc.embedding <=> CAST(:query_emb AS vector)) END"
+)
+
+
 class KnowledgeEngine:
     def __init__(self, config):
         self.config = config
         self.embedder = EmbeddingClient(config)
         self.reranker = RerankerClient(config)
         self.vl_captioner = VLCaptioner(config)
-        self._ensure_vector_column()
-        self._ensure_kb_columns()
-        self._ensure_chunk_doc_columns()
-
-    # ── 数据库初始化 ─────────────────────────────────────────
-    def _ensure_vector_column(self):
-        """确保 knowledge_chunks 表存在 embedding vector 列（维度与当前模型匹配）"""
-        dim = self.embedder.dimension
-        try:
-            engine = get_db_engine()
-            with engine.connect() as conn:
-                conn.execute(sa_text("CREATE EXTENSION IF NOT EXISTS vector"))
-                conn.execute(sa_text(
-                    f"ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding vector({dim})"
-                ))
-                # 若列已存在但维度不符（如 Java 初始化了 vector(2048)），强制修改
-                conn.execute(sa_text(
-                    f"ALTER TABLE knowledge_chunks ALTER COLUMN embedding TYPE vector({dim})"
-                ))
-                conn.commit()
-        except Exception as e:
-            logger.warning("vector column init: %s", e)
-
-    def _ensure_kb_columns(self):
-        """向 knowledge_bases 表添加新配置列（如不存在）"""
-        new_cols = [
-            ("chunk_size", "INTEGER DEFAULT 1024"),
-            ("chunk_overlap", "INTEGER DEFAULT 50"),
-            ("chunk_separator", "VARCHAR(50) DEFAULT '\n\n'"),
-            ("text_preprocessing_rules", "JSON DEFAULT '[]'::json"),
-            ("embedding_model", "VARCHAR(255) DEFAULT NULL"),
-            ("embedding_dimension", "INTEGER DEFAULT NULL"),
-            ("top_k", "INTEGER DEFAULT 6"),
-            ("threshold_min", "FLOAT DEFAULT 0.5"),
-            ("threshold_max", "FLOAT DEFAULT 0.7"),
-            ("reranker_model", "VARCHAR(255) DEFAULT NULL"),
-            ("reranker_enabled", "BOOLEAN DEFAULT FALSE"),
-        ]
-        engine = get_db_engine()
-        with engine.connect() as conn:
-            for col_name, col_type in new_cols:
-                try:
-                    conn.execute(sa_text(
-                        f"ALTER TABLE knowledge_bases ADD COLUMN IF NOT EXISTS {col_name} {col_type}"
-                    ))
-                except Exception as e:
-                    logger.warning("add column %s: %s", col_name, e)
-            conn.commit()
-
-    def _ensure_chunk_doc_columns(self):
-        """确保 knowledge_chunks.media_type 与 knowledge_documents.images 列存在"""
-        engine = get_db_engine()
-        statements = [
-            "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS media_type VARCHAR(20) DEFAULT 'text'",
-            "ALTER TABLE knowledge_documents ADD COLUMN IF NOT EXISTS images JSON",
-        ]
-        with engine.connect() as conn:
-            for stmt in statements:
-                try:
-                    conn.execute(sa_text(stmt))
-                except Exception as e:
-                    logger.warning("ensure chunk/doc column: %s", e)
-            conn.commit()
-
-    def ensure_tables(self):
-        Base.metadata.create_all(get_db_engine())
 
     # ── 知识库 CRUD ──────────────────────────────────────────
     def create_kb(self, name: str, description: str = "",
@@ -777,13 +725,14 @@ class KnowledgeEngine:
 
     def update_kb_config(self, kb_id: int, **kwargs) -> Optional[KnowledgeBase]:
         allowed_keys = {
+            "group_name", "public_enabled",
             "name", "description", "chunk_size", "chunk_overlap", "chunk_separator",
             "text_preprocessing_rules", "embedding_model", "embedding_dimension",
             "top_k", "threshold_min", "threshold_max", "reranker_model", "reranker_enabled",
         }
         with get_db() as db:
             kb = db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.id == kb_id)
+                select(KnowledgeBase).where(KnowledgeBase.id == kb_id, KnowledgeBase.site_code == "community")
             ).scalar_one_or_none()
             if not kb:
                 return None
@@ -797,14 +746,14 @@ class KnowledgeEngine:
     def list_kbs(self) -> List[Dict]:
         with get_db() as db:
             rows = db.execute(
-                select(KnowledgeBase).order_by(KnowledgeBase.updated_at.desc())
+                select(KnowledgeBase).where(KnowledgeBase.site_code == "community").order_by(KnowledgeBase.updated_at.desc())
             ).scalars().all()
             return [self._kb_to_dict(r) for r in rows]
 
     def get_kb(self, kb_id: int) -> Optional[KnowledgeBase]:
         with get_db() as db:
             return db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.id == kb_id)
+                select(KnowledgeBase).where(KnowledgeBase.id == kb_id, KnowledgeBase.site_code == "community")
             ).scalar_one_or_none()
 
     def get_kb_by_code(self, code: str) -> Optional[KnowledgeBase]:
@@ -812,14 +761,14 @@ class KnowledgeEngine:
             return None
         with get_db() as db:
             return db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.code == code)
+                select(KnowledgeBase).where(KnowledgeBase.code == code, KnowledgeBase.site_code == "community")
             ).scalar_one_or_none()
 
     def upsert_kb_by_code(self, code: str, name: str, description: str = "") -> KnowledgeBase:
         """按 code 查找知识库；不存在则创建，存在则同步名称/描述（模块/分类改名时保持同一库）。"""
         with get_db() as db:
             kb = db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.code == code)
+                select(KnowledgeBase).where(KnowledgeBase.code == code, KnowledgeBase.site_code == "community")
             ).scalar_one_or_none()
             if kb:
                 if name and kb.name != name:
@@ -844,7 +793,7 @@ class KnowledgeEngine:
             return False
         with get_db() as db:
             kb = db.execute(
-                select(KnowledgeBase).where(KnowledgeBase.code == code)
+                select(KnowledgeBase).where(KnowledgeBase.code == code, KnowledgeBase.site_code == "community")
             ).scalar_one_or_none()
             if not kb:
                 return False
@@ -873,6 +822,8 @@ class KnowledgeEngine:
                 rules = []
         return {
             "id": kb.id,
+            "group_name": kb.group_name or "",
+            "public_enabled": bool(kb.public_enabled),
             "name": kb.name,
             "code": kb.code or "",
             "description": _or_default(kb.description, ""),
@@ -909,11 +860,15 @@ class KnowledgeEngine:
             db.refresh(doc)
             return doc
 
+    @staticmethod
+    def _site_ids():
+        return select(KnowledgeBase.id).where(KnowledgeBase.site_code=="community")
+
     def list_documents(self, kb_id: int) -> List[Dict]:
         with get_db() as db:
             rows = db.execute(
                 select(KnowledgeDocument)
-                .where(KnowledgeDocument.knowledge_base_id == kb_id)
+                .where(KnowledgeDocument.knowledge_base_id == kb_id, KnowledgeDocument.knowledge_base_id.in_(self._site_ids()))
                 .order_by(KnowledgeDocument.updated_at.desc())
             ).scalars().all()
             return [self._doc_to_dict(r) for r in rows]
@@ -921,12 +876,12 @@ class KnowledgeEngine:
     def get_document(self, doc_id: int) -> Optional[KnowledgeDocument]:
         with get_db() as db:
             return db.execute(
-                select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id)
+                select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id, KnowledgeDocument.knowledge_base_id.in_(self._site_ids()))
             ).scalar_one_or_none()
 
     def delete_document(self, doc_id: int):
         with get_db() as db:
-            db.execute(sa_delete(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
+            db.execute(sa_delete(KnowledgeDocument).where(KnowledgeDocument.id == doc_id, KnowledgeDocument.knowledge_base_id.in_(self._site_ids())))
 
     def _doc_to_dict(self, doc: KnowledgeDocument) -> Dict:
         return {
@@ -1109,7 +1064,7 @@ class KnowledgeEngine:
         emb_str = "[" + ",".join(str(v) for v in query_emb[:dim]) + "]"
 
         # max_threshold 为 None 或 >=1.0 时去掉上限（避免带通滤掉最高相似度结果）
-        similarity_expr = "1 - (kc.embedding <=> CAST(:query_emb AS vector))"
+        similarity_expr = _VECTOR_SIMILARITY
         if max_threshold is None or max_threshold >= 1.0:
             range_cond = f"{similarity_expr} >= :threshold"
             params = {"query_emb": emb_str, "kb_id": kb_id, "top_k": top_k, "threshold": threshold}
@@ -1133,10 +1088,12 @@ class KnowledgeEngine:
                     {similarity_expr} AS similarity
                 FROM knowledge_chunks kc
                 JOIN knowledge_documents kd ON kd.id = kc.document_id
-                WHERE kc.knowledge_base_id = :kb_id
+                JOIN knowledge_bases kb ON kb.id = kc.knowledge_base_id
+                WHERE kc.knowledge_base_id = :kb_id AND kd.knowledge_base_id=kb.id
+                  AND kb.site_code='community' AND kb.status=1 AND kd.status=1
                   AND kc.embedding IS NOT NULL
                   AND {range_cond}
-                ORDER BY {similarity_expr}
+                ORDER BY {similarity_expr} DESC, kc.id
                 LIMIT :top_k
             """), params).fetchall()
 
@@ -1157,12 +1114,12 @@ class KnowledgeEngine:
             return results
 
     def search_all_kbs(self, query: str, top_k: int = 5,
-                       threshold: float = 0.0, max_threshold: float = 1.0) -> List[Dict]:
+                       threshold: float = 0.0, max_threshold: float = 1.0, group_name: Optional[str] = None) -> List[Dict]:
         query_emb = self.embedder.embed(query)
         dim = self.embedder.dimension
         emb_str = "[" + ",".join(str(v) for v in query_emb[:dim]) + "]"
 
-        similarity_expr = "1 - (kc.embedding <=> CAST(:query_emb AS vector))"
+        similarity_expr = _VECTOR_SIMILARITY
         if max_threshold is None or max_threshold >= 1.0:
             range_cond = f"{similarity_expr} >= :threshold"
             params = {"query_emb": emb_str, "top_k": top_k, "threshold": threshold}
@@ -1171,6 +1128,7 @@ class KnowledgeEngine:
             params = {"query_emb": emb_str, "top_k": top_k,
                       "threshold": threshold, "max_threshold": max_threshold}
 
+        params["group_name"] = group_name
         with get_db() as db:
             rows = db.execute(sa_text(f"""
                 SELECT
@@ -1189,9 +1147,11 @@ class KnowledgeEngine:
                 FROM knowledge_chunks kc
                 JOIN knowledge_documents kd ON kd.id = kc.document_id
                 JOIN knowledge_bases kb ON kb.id = kc.knowledge_base_id
-                WHERE kc.embedding IS NOT NULL
+                WHERE kc.embedding IS NOT NULL AND kd.knowledge_base_id=kb.id
+                  AND kb.site_code='community' AND kb.status=1 AND kd.status=1
+                  AND (CAST(:group_name AS varchar) IS NULL OR kb.group_name=:group_name)
                   AND {range_cond}
-                ORDER BY {similarity_expr}
+                ORDER BY {similarity_expr} DESC, kc.id
                 LIMIT :top_k
             """), params).fetchall()
 
@@ -1216,8 +1176,10 @@ class KnowledgeEngine:
     def sample_chunks(self, kb_ids: Optional[List[int]] = None, limit: int = 200) -> List[Dict]:
         """随机抽样带向量的文本片段（用于推荐话术提取）。
 
-        kb_ids 为空时跨全部知识库抽样。
+        仅从明确选择的本站公开分组抽样。
         """
+        if not kb_ids:
+            return []
         params: Dict[str, Any] = {"limit": limit}
         where = "kc.embedding IS NOT NULL AND COALESCE(kc.media_type, 'text') IN ('text', 'doc')"
         if kb_ids:
@@ -1230,7 +1192,8 @@ class KnowledgeEngine:
                 FROM knowledge_chunks kc
                 JOIN knowledge_documents kd ON kd.id = kc.document_id
                 JOIN knowledge_bases kb ON kb.id = kc.knowledge_base_id
-                WHERE {where}
+                WHERE {where} AND kb.site_code='community' AND kb.status=1 AND kd.status=1
+                  AND kb.public_enabled AND length(trim(kb.group_name))>0 AND kd.knowledge_base_id=kb.id
                 ORDER BY random()
                 LIMIT :limit
             """), params).fetchall()
@@ -1278,22 +1241,16 @@ class KnowledgeEngine:
     _MEDIA_LABELS = {"text": "文本", "doc": "文档", "image": "图片"}
 
     def _format_rag_context(self, results: List[Dict]) -> str:
-        """按文档分组、标注片段类型与相似度，避免平铺堆砌。"""
-        groups: Dict[Any, List[Dict]] = {}
-        for r in results:
-            key = (r.get("knowledge_base_id"), r.get("document_id"))
-            groups.setdefault(key, []).append(r)
+        """Keep bounded source labels and excerpts in retrieval order."""
         sections = []
-        for items in groups.values():
-            first = items[0]
-            title = first.get("doc_title", "") or f"Doc#{first.get('document_id')}"
-            kb_name = first.get("kb_name", "") or "默认知识库"
-            lines = [f"### 文档：{title}（知识库：{kb_name}）"]
-            for i, r in enumerate(items, 1):
-                media = self._MEDIA_LABELS.get(r.get("media_type") or "text", "文本")
-                sim = r.get("similarity", 0.0)
-                lines.append(f"[{i}][{media}|相似度 {sim:.2f}] {(r.get('content') or '').strip()}")
-            sections.append("\n".join(lines))
+        for row in results[:6]:
+            excerpt = str(row.get("content") or "").strip()[:1500]
+            if not excerpt:
+                continue
+            title = str(row.get("doc_title") or "Document")[:120]
+            document = str(row.get("document_id") or "")[:24]
+            kb = str(row.get("knowledge_base_id") or "")[:24]
+            sections.append(f"KB {kb} / Doc {document} / {title}\n{excerpt}")
         return "\n\n".join(sections)
 
     def gather_structured_results(self, query: str, kb_ids: Optional[List[int]] = None,
@@ -1357,10 +1314,26 @@ class KnowledgeEngine:
             kb_id = kb.id
         elif kb_id is None:
             kb_id = 1
+        if not self.get_kb(kb_id):
+            raise ValueError("Site library required")
 
         with get_db() as db:
+            # Serialize delayed CMS jobs against unpublish/delete in the Java transaction.
+            if kb_code and kb_code.startswith(("module:", "category:")) and source_type not in {
+                    "core_module", "content_category"}:
+                current = db.execute(sa_text("""
+                    SELECT i.id FROM content_items i
+                    JOIN core_modules m ON m.module_key=i.module_key AND m.status=1 AND m.deleted=0
+                    LEFT JOIN content_categories c ON c.id=i.category_id AND c.module_key=i.module_key
+                    WHERE i.id=:id AND i.module_key=:module AND i.status=1 AND i.deleted=0
+                      AND (i.category_id IS NULL OR (c.status=1 AND c.deleted=0))
+                    FOR SHARE OF i
+                """), {"id":source_id, "module":source_type}).first()
+                if not current:
+                    raise ValueError("Content is no longer published")
             existing = db.execute(
                 select(KnowledgeDocument)
+                .where(KnowledgeDocument.knowledge_base_id.in_(self._site_ids()))
                 .where(KnowledgeDocument.source_type == source_type)
                 .where(KnowledgeDocument.source_id == source_id)
             ).scalar_one_or_none()
@@ -1401,6 +1374,7 @@ class KnowledgeEngine:
         with get_db() as db:
             doc = db.execute(
                 select(KnowledgeDocument)
+                .where(KnowledgeDocument.knowledge_base_id.in_(self._site_ids()))
                 .where(KnowledgeDocument.source_type == source_type)
                 .where(KnowledgeDocument.source_id == source_id)
             ).scalar_one_or_none()
@@ -1412,7 +1386,7 @@ class KnowledgeEngine:
     # ── 重嵌入所有块 ─────────────────────────────────────────
     def _load_chunks_for_reembed(self, kb_id: Optional[int]):
         with get_db() as db:
-            query = select(KnowledgeChunk)
+            query = select(KnowledgeChunk).where(KnowledgeChunk.knowledge_base_id.in_(self._site_ids()))
             if kb_id:
                 query = query.where(KnowledgeChunk.knowledge_base_id == kb_id)
             return db.execute(query).scalars().all()

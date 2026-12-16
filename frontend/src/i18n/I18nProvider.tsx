@@ -1,13 +1,14 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react';
+import { localized } from './resolve';
 import { zh, en } from './messages';
 import { setLocale as setStoreLocale } from '@/lib/localeStore';
 
 export type Locale = 'zh' | 'en';
 
 const STORAGE_KEY = 'site_locale';
-const DICTS: Record<Locale, any> = { zh, en };
+const DICTS: Record<Locale, unknown> = { zh, en };
 
 interface I18nContextValue {
   locale: Locale;
@@ -18,7 +19,7 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue>({
   locale: 'zh',
   setLocale: () => {},
-  t: (k: string) => k,
+  t: (k: string) => localized(DICTS, 'zh', k),
 });
 
 function getInitialLocale(): Locale {
@@ -28,16 +29,6 @@ function getInitialLocale(): Locale {
     if (saved === 'en' || saved === 'zh') return saved;
   } catch {}
   return 'zh';
-}
-
-function resolvePath(dict: any, path: string): string | undefined {
-  const parts = path.split('.');
-  let cur = dict;
-  for (const p of parts) {
-    if (cur && typeof cur === 'object' && p in cur) cur = cur[p];
-    else return undefined;
-  }
-  return typeof cur === 'string' ? cur : undefined;
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -53,11 +44,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback(
     (key: string, params?: Record<string, string | number>): string => {
-      const dict = DICTS[locale];
-      const v = resolvePath(dict, key);
-      const raw = v !== undefined ? v : (resolvePath(zh, key) ?? key);
-      if (!params) return raw;
-      return raw.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+      return localized(DICTS, locale, key, params);
     },
     [locale]
   );

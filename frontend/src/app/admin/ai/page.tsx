@@ -14,7 +14,7 @@ export default function AdminAi() {
   const [config, setConfig] = useState<ConfigOut | null>(null);
   const [stats, setStats] = useState<{ prompt: number; completion: number; total: number } | null>(null);
   const [ragConfig, setRagConfig] = useState<RagConfigOut | null>(null);
-  const [tokenLogs, setTokenLogs] = useState<any[]>([]);
+  const [tokenLogs, setTokenLogs] = useState<import('@/types').TokenLogEntryOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -32,10 +32,10 @@ export default function AdminAi() {
       aiService.stats.tokenLogs(),
       aiService.ragConfig.get().catch(() => null),
     ]).then(([cfg, st, logs, rag]) => {
-      setConfig(cfg as any);
-      setStats(st as any);
-      setTokenLogs(logs as any);
-      setRagConfig(rag as any);
+      setConfig(cfg);
+      setStats(st);
+      setTokenLogs(logs);
+      setRagConfig(rag);
     }).catch(console.error).finally(() => setLoading(false));
   }, []);
 
@@ -44,7 +44,7 @@ export default function AdminAi() {
     setSyncResult(null);
     setSyncProgress(null);
     try {
-      const res: any = await adminApi.knowledge.syncAll();
+      const res = await adminApi.knowledge.syncAll();
       const taskId = res?.data?.taskId;
       if (!taskId) {
         setSyncResult({ type: 'success', text: t('admin.ui.ai.syncDone') });

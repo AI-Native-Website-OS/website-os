@@ -1,4 +1,5 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -131,11 +132,11 @@ export default function DateRangePicker({
       className="z-[100] bg-white border border-gray-200 rounded-xl shadow-lg p-3"
     >
       <div className="flex items-center justify-between mb-2">
-        <button type="button" onClick={() => shiftMonth(-1)} className="p-1 rounded-md hover:bg-gray-100 text-gray-500">
+        <button aria-label={buttonLabel('publicComp.prevMonth')} type="button" onClick={() => shiftMonth(-1)} className="p-1 rounded-md hover:bg-gray-100 text-gray-500">
           <ChevronLeft className="w-4 h-4" />
         </button>
         <span className="text-sm font-medium text-gray-900">{monthLabel}</span>
-        <button type="button" onClick={() => shiftMonth(1)} className="p-1 rounded-md hover:bg-gray-100 text-gray-500">
+        <button aria-label={buttonLabel('publicComp.nextMonth')} type="button" onClick={() => shiftMonth(1)} className="p-1 rounded-md hover:bg-gray-100 text-gray-500">
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>

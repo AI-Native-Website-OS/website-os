@@ -1,6 +1,7 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi } from '@/lib/adminApi';
 import { HomeSection, FooterConfig, FooterQrcodeItem, FooterLinkItem } from '@/types';
 import { Plus, Pencil, Trash2, GripVertical, RefreshCw, Copyright, SaveAll } from 'lucide-react';
@@ -301,7 +302,7 @@ export default function AdminHome() {
   const [footerLoading, setFooterLoading] = useState(true);
   const [savingFooter, setSavingFooter] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await adminApi.homeSections.list();
@@ -311,9 +312,9 @@ export default function AdminHome() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
-  const loadFooter = async () => {
+  const loadFooter = useCallback(async () => {
     setFooterLoading(true);
     try {
       const res = await adminApi.homeFooter.get();
@@ -338,11 +339,11 @@ export default function AdminHome() {
     } finally {
       setFooterLoading(false);
     }
-  };
+  }, [t]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => { loadFooter(); }, []);
+  useEffect(() => { void loadFooter(); }, [loadFooter]);
 
   const handleSave = async (formData: Partial<HomeSection>) => {
     setSaving(true);
@@ -543,7 +544,7 @@ export default function AdminHome() {
                 </td>
                 <td className="py-3 px-4 text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <button
+                    <button aria-label={buttonLabel('publicComp.edit')}
                       onClick={() => {
                         setEditing(item);
                         setShowForm(true);
@@ -552,7 +553,7 @@ export default function AdminHome() {
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button
+                    <button aria-label={buttonLabel('publicComp.delete')}
                       onClick={() => handleDelete(item)}
                       className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
                     >

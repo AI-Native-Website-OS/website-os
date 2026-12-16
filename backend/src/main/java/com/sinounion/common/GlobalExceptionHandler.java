@@ -1,6 +1,10 @@
 package com.sinounion.common;
 
+import java.time.format.DateTimeParseException;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.BindException;
@@ -25,8 +29,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<?> handleException(Exception e) {
-        log.error("Unhandled exception", e);
-        return Result.error("服务器内部错误: " + e.getMessage());
+        String incident = UUID.randomUUID().toString().replace("-", "");
+        StackTraceElement[] trace = e.getStackTrace();
+        log.error("Incident {} type={} location={}", incident, e.getClass().getName(),
+                trace.length == 0 ? "unknown" : trace[0]);
+        return Result.error(500, "服务器内部错误（事件编号 " + incident + "）");
     }
 
     @ExceptionHandler(BusinessException.class)
@@ -46,24 +53,18 @@ public class GlobalExceptionHandler {
         return Result.error(403, "权限不足");
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
+    @ExceptionHandler({MethodArgumentNotValidException.class, BindException.class,
+            MethodArgumentTypeMismatchException.class, DateTimeParseException.class,
+            HttpMessageNotReadableException.class, MissingServletRequestParameterException.class})
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Result<?> handleValidationException(MethodArgumentNotValidException e) {
-        String message = e.getBindingResult().getAllErrors().get(0).getDefaultMessage();
-        return Result.error(400, message);
+    public Result<?> handleInvalidInput(Exception e) {
+        return Result.error(400, "请求参数无效");
     }
 
-    @ExceptionHandler(BindException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Result<?> handleBindException(BindException e) {
-        String message = e.getAllErrors().get(0).getDefaultMessage();
-        return Result.error(400, message);
-    }
-
-    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Result<?> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
-        return Result.error(400, "请求参数类型不匹配: " + e.getName());
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public Result<?> handleUploadLimit() {
+        return Result.error(413, "文件超过大小限制");
     }
 
     @ExceptionHandler(MultipartException.class)

@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Package, LayoutGrid, Award, FileText, Layers, ArrowRight } from 'lucide-react';
 import type { ContentItem, ContentRelations, CoreModule } from '@/types';
-import { getImageUrl, formatDate } from '@/lib/utils';
+import SiteImage from '@/components/SiteImage';
+import { formatDate } from '@/lib/utils';
 import { detailUrl } from '@/lib/moduleConfig';
 import api from '@/lib/api';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -46,8 +47,8 @@ function Card({ item }: { item: CardItem }) {
       >
         {item.coverImage && (
           <div className="relative h-36 overflow-hidden">
-            <img
-              src={getImageUrl(item.coverImage)}
+            <SiteImage fit="cover"
+              src={item.coverImage}
               alt={item.title}
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             />
@@ -103,7 +104,7 @@ function SidebarSection({ label, items }: { label: string; items: CardItem[] }) 
             className="block p-5 border border-gray-100 rounded-xl hover:border-gray-200 transition-colors"
           >
             {item.coverImage && (
-              <img src={getImageUrl(item.coverImage)} alt={item.title} className="w-full h-32 object-cover rounded-lg mb-3" />
+              <SiteImage fit="cover" src={item.coverImage} alt={item.title} className="w-full h-32 object-cover rounded-lg mb-3" />
             )}
             <p className="text-sm font-medium text-gray-900 mb-2 line-clamp-2">{item.title}</p>
             {item.date && <p className="text-xs text-gray-400">{item.date}</p>}

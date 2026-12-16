@@ -6,7 +6,6 @@ import com.sinounion.entity.SeoConfig;
 import com.sinounion.entity.SeoFaq;
 import com.sinounion.entity.SystemConfig;
 import com.sinounion.mapper.CoreModuleMapper;
-import com.sinounion.mapper.SeoConfigMapper;
 import com.sinounion.mapper.SeoFaqMapper;
 import com.sinounion.mapper.SystemConfigMapper;
 import lombok.RequiredArgsConstructor;
@@ -15,12 +14,9 @@ import org.springframework.stereotype.Service;
 
 import lombok.extern.slf4j.Slf4j;
 
-import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -30,7 +26,7 @@ import java.util.Map;
 
 /**
  * GEO 文件生成器：依据 seo_configs（enabled=1）生成 llms.txt / llms-full.txt / robots.txt / sitemap.xml，
- * 并同步写入前端 public 与 dist 目录（与 AdminFileController 双写逻辑一致）。
+ * 网关使用同一份实时生成结果，避免跨容器静态文件不同步。
  *
  * llms.txt 遵循 llmstxt.org 开放提案：H1(站点全称) → blockquote(核心摘要) → 要点列表(intro) →
  * ## Table of Contents 下 ### 链接分组（品牌/各模块标题/常见问题）→ 联系方式 → 追加段 →
@@ -45,18 +41,12 @@ public class GeoSyncService {
     public static final String LLMS_INTRO_KEY = "geo_llms_intro";
     public static final String LLMS_APPEND_KEY = "geo_llms_append";
 
-    private final SeoConfigMapper seoConfigMapper;
+    private final SeoPublication publication;
     private final CoreModuleMapper coreModuleMapper;
     private final SeoFaqMapper seoFaqMapper;
     private final SystemConfigMapper systemConfigMapper;
     private final SeoSyncService seoSyncService;
     private final SiteConfigService siteConfigService;
-
-    @Value("${app.frontend-public-dir}")
-    private String frontendPublicDir;
-
-    @Value("${app.frontend-dist-dir:../frontend/dist}")
-    private String frontendDistDir;
 
     public static class GeoFilesContent {
         public final String llmsTxt;
@@ -81,69 +71,8 @@ public class GeoSyncService {
         return new GeoFilesContent(llms, llmsFull, robots, sitemap);
     }
 
-    /** 生成并写入 public 与 dist 目录（四份全部双写），返回写入路径。 */
-    public Map<String, String> generateAndWrite() throws IOException {
-        GeoFilesContent content = generate();
-        Map<String, String> paths = new LinkedHashMap<>();
-        paths.put("llms.txt", writeFile("llms.txt", content.llmsTxt, true));
-        paths.put("llms-full.txt", writeFile("llms-full.txt", content.llmsFullTxt, true));
-        paths.put("robots.txt", writeFile("robots.txt", content.robotsTxt, true));
-        paths.put("sitemap.xml", writeFile("sitemap.xml", content.sitemapXml, false));
-        return paths;
-    }
-
-    /** 容错版自动重生成：SEO 配置增/删/改后调用，写盘失败仅告警不抛错。 */
-    public void refreshFilesQuietly() {
-        try {
-            generateAndWrite();
-        } catch (IOException e) {
-            log.warn("自动重生成 llms.txt / llms-full.txt / robots.txt / sitemap.xml 失败: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * 写 UTF-8 文本到 public 与 dist 双份。llms.txt / robots.txt 需前置 UTF-8 BOM
-     * （nginx 以 text/plain 无 charset 头静态服务，否则浏览器按本地默认编码解码导致中文乱码）；
-     * sitemap.xml 为带 encoding 声明的 XML，无需 BOM。
-     */
-    private String writeFile(String filename, String content, boolean bom) throws IOException {
-        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
-        if (bom) {
-            byte[] withBom = new byte[bytes.length + 3];
-            withBom[0] = (byte) 0xEF;
-            withBom[1] = (byte) 0xBB;
-            withBom[2] = (byte) 0xBF;
-            System.arraycopy(bytes, 0, withBom, 3, bytes.length);
-            bytes = withBom;
-        }
-
-        Path publicPath = resolvePath(frontendPublicDir, filename);
-        Files.createDirectories(publicPath.getParent());
-        Files.write(publicPath, bytes);
-
-        Path distPath = resolvePath(frontendDistDir, filename);
-        Files.createDirectories(distPath.getParent());
-        Files.write(distPath, bytes);
-        return publicPath.toAbsolutePath().toString();
-    }
-
-    private Path resolvePath(String dirStr, String filename) {
-        Path dir = Paths.get(dirStr);
-        if (!dir.isAbsolute()) {
-            dir = Paths.get(System.getProperty("user.dir"), dirStr);
-        }
-        return dir.resolve(filename);
-    }
-
-    /**
-     * 生成 llms.txt（includeOptional=false）或 llms-full.txt（includeOptional=true，Optional 内联回分组）。
-     * 结构：H1(站点全称) → blockquote(核心摘要) → 要点列表(intro) →
-     * ## Table of Contents 下 ### 链接分组（品牌/各模块标题/常见问题）→ 联系方式 → 追加段 → Optional(文件末尾)。
-     */
     private String buildLlmsTxt(boolean includeOptional) {
-        List<SeoConfig> configs = seoConfigMapper.selectList(new LambdaQueryWrapper<SeoConfig>()
-                .eq(SeoConfig::getEnabled, 1)
-                .orderByAsc(SeoConfig::getId));
+        List<SeoConfig> configs = publication.visible(true);
         String base = seoSyncService.currentBaseUrl();
 
         Map<String, String> moduleNames = loadModuleNames();
@@ -324,7 +253,7 @@ public class GeoSyncService {
         if (hasType && hasId) {
             qw.eq(SeoFaq::getPageType, c.getPageType()).eq(SeoFaq::getPageId, c.getPageId());
         } else if (hasType) {
-            qw.eq(SeoFaq::getPageType, c.getPageType());
+            qw.eq(SeoFaq::getPageType, c.getPageType()).isNull(SeoFaq::getPageId);
         } else if (hasId) {
             qw.eq(SeoFaq::getPageId, c.getPageId());
         } else {
@@ -340,9 +269,7 @@ public class GeoSyncService {
      * 模块列表页 0.8/weekly、内容详情页 0.6/weekly；lastmod 取配置 updatedAt。
      */
     private String buildSitemapXml() {
-        List<SeoConfig> configs = seoConfigMapper.selectList(new LambdaQueryWrapper<SeoConfig>()
-                .eq(SeoConfig::getEnabled, 1)
-                .orderByAsc(SeoConfig::getId));
+        List<SeoConfig> configs = publication.visible(true);
         String base = seoSyncService.currentBaseUrl();
         List<UrlEntry> entries = new ArrayList<>();
         Map<String, SeoConfig> byUrl = new LinkedHashMap<>();
@@ -350,7 +277,7 @@ public class GeoSyncService {
             if (c.getCanonicalUrl() != null) byUrl.put(c.getCanonicalUrl().trim(), c);
         }
 
-        addEntry(entries, base + "/", "1", "daily", byUrl.get(base + "/"));
+        if (byUrl.containsKey(base+"/")) addEntry(entries, base + "/", "1", "daily", byUrl.get(base + "/"));
 
         for (SeoConfig c : configs) {
             if (isNoIndex(c)) continue;
@@ -376,10 +303,11 @@ public class GeoSyncService {
         for (UrlEntry e : entries) {
             sb.append("<url>\n");
             sb.append("<loc>").append(xmlEscape(e.url)).append("</loc>\n");
-            String lastmod = e.lastmod != null
-                    ? e.lastmod.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + "Z"
-                    : LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + "Z";
-            sb.append("<lastmod>").append(lastmod).append("</lastmod>\n");
+            // Omit unknown timestamps to keep the generated source stable between reads.
+            if (e.lastmod != null) {
+                sb.append("<lastmod>").append(e.lastmod.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
+                        .append("Z</lastmod>\n");
+            }
             sb.append("<changefreq>").append(e.freq).append("</changefreq>\n");
             sb.append("<priority>").append(e.priority).append("</priority>\n");
             sb.append("</url>\n");

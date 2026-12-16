@@ -1,3 +1,4 @@
+import { zh, en } from '@/i18n/parts/pageTitles';
 import type { Metadata } from 'next';
 
 export interface PageMeta {
@@ -12,60 +13,67 @@ export interface PageMeta {
  * 说明：站点名称/描述/域名等品牌信息不在此硬编码，运行时由站点配置（system_configs.site_brand）
  * 与 SEO/GEO 配置（seo_configs）提供并即时生效。
  */
-const PAGE_META: Record<string, PageMeta> = {
+const PAGE_META: Record<string, {title:keyof typeof zh; description?:keyof typeof zh}> = {
   '/': {
-    title: '首页',
+    title: 'home',
   },
   '/about': {
-    title: '关于我们',
+    title: 'about',
   },
   '/faqs': {
-    title: '常见问题',
-    description: '常见问题解答：了解产品功能、服务流程、技术支持和价格方案等常见问题。',
+    title: 'faq',
+    description: 'faqDesc',
   },
   '/version': {
-    title: '版本介绍',
-    description: 'AI 企业官网不同版本的介绍与功能对比，选择适合您企业的版本。',
+    title: 'version',
+    description: 'versionDesc',
   },
   '/login': {
-    title: '登录',
+    title: 'login',
   },
   '/register': {
-    title: '注册',
+    title: 'register',
   },
   '/user-center': {
-    title: '用户中心',
+    title: 'center',
   },
-  '/admin': { title: '后台管理' },
-  '/admin/home': { title: '首页管理' },
-  '/admin/modules': { title: '核心模块管理' },
-  '/admin/about': { title: '关于管理' },
-  '/admin/content': { title: '内容管理' },
-  '/admin/faqs': { title: 'FAQ管理' },
-  '/admin/leads': { title: '线索管理' },
-  '/admin/seo': { title: 'SEO/GEO配置' },
-  '/admin/users': { title: '账号管理' },
-  '/admin/roles': { title: '角色管理' },
-  '/admin/permissions': { title: '权限管理' },
-  '/admin/settings': { title: '系统配置' },
-  '/admin/ai-website': { title: '版本管理' },
-  '/admin/api-docs': { title: '接口文档' },
-  '/admin/stats': { title: '统计总览' },
-  '/admin/stats/traffic': { title: '流量统计' },
-  '/admin/stats/conversion': { title: '转化统计' },
-  '/admin/stats/content': { title: '内容统计' },
-  '/admin/stats/ai': { title: 'AI统计' },
-  '/admin/ai': { title: 'AI管理' },
-  '/admin/ai/knowledge': { title: '知识库管理' },
-  '/admin/ai/memory': { title: '记忆系统' },
-  '/admin/ai/chats': { title: '对话记录' },
-  '/admin/ai/prompts': { title: '提示词配置' },
-  '/admin/ai/model-config': { title: '模型参数配置' },
-  '/admin/ai/suggestions': { title: '建议管理' },
+  '/admin': { title: 'admin' },
+  '/admin/home': { title: 'dashboard' },
+  '/admin/modules': { title: 'modules' },
+  '/admin/about': { title: 'company' },
+  '/admin/content': { title: 'content' },
+  '/admin/faqs': { title: 'questions' },
+  '/admin/leads': { title: 'leads' },
+  '/admin/seo': { title: 'seo' },
+  '/admin/users': { title: 'users' },
+  '/admin/roles': { title: 'roles' },
+  '/admin/permissions': { title: 'permissions' },
+  '/admin/settings': { title: 'settings' },
+  '/admin/ai-website': { title: 'editions' },
+  '/admin/api-docs': { title: 'api' },
+  '/admin/stats': { title: 'stats' },
+  '/admin/stats/traffic': { title: 'traffic' },
+  '/admin/stats/conversion': { title: 'conversion' },
+  '/admin/stats/content': { title: 'contentStats' },
+  '/admin/stats/ai': { title: 'aiStats' },
+  '/admin/ai': { title: 'ai' },
+  '/admin/ai/knowledge': { title: 'knowledge' },
+  '/admin/ai/memory': { title: 'memory' },
+  '/admin/ai/chats': { title: 'chats' },
+  '/admin/ai/prompts': { title: 'prompts' },
+  '/admin/ai/model-config': { title: 'model' },
+  '/admin/ai/suggestions': { title: 'suggestions' },
 };
 
+export function routeMetadata(route: string, locale: 'zh' | 'en' = 'zh'): PageMeta | undefined {
+  const labels = locale === 'en' ? en : zh;
+  const item = PAGE_META[route];
+  if (!item) return;
+  return {title: labels[item.title], description: item.description && labels[item.description]};
+}
+
 export function pageMetadata(route: string): Metadata {
-  const meta = PAGE_META[route];
+  const meta = routeMetadata(route);
   if (!meta) return {};
   return {
     title: meta.title,
@@ -79,7 +87,7 @@ export function pageMetadata(route: string): Metadata {
  * 避免子路由丢失根布局的标题模板。
  */
 export function pageMetadataTemplate(route: string): Metadata {
-  const meta = PAGE_META[route];
+  const meta = routeMetadata(route);
   if (!meta) return {};
   return {
     title: {

@@ -1,62 +1,86 @@
+import { rememberChoice } from './homeChoice';
 import axios from 'axios';
 import config from '@/config';
+import type { LoginResponse } from '@/types';
 import { t } from '@/i18n/translate';
 
-// 专用于刷新令牌的客户端：不带 401 拦截器，避免刷新自身失败时陷入循环
-const refreshClient = axios.create({
-  baseURL: config.api.baseUrl,
-  timeout: 10000,
-});
+export const sessionHeaders = { 'X-Sino-Session': 'browser' };
+const sessionClient = axios.create({ baseURL: config.api.baseUrl, timeout: 10000, headers: sessionHeaders });
+let access: string | null = null;
+let pending: Promise<string> | null = null;
+let generation = 0;
+let update: ((data: LoginResponse | null) => void) | null = null;
 
-// 并发 401 时只发一个刷新请求（single-flight）
-let refreshPromise: Promise<string> | null = null;
-// token 刷新成功后通知 React 状态层（useAuth）同步
-let tokenUpdater: ((token: string, refreshToken: string) => void) | null = null;
-
-export function registerTokenUpdater(cb: (token: string, refreshToken: string) => void) {
-  tokenUpdater = cb;
+export function registerTokenUpdater(cb: typeof update) {
+  update = cb;
 }
 
-function getRefreshToken(): string | null {
-  return typeof window !== 'undefined' ? localStorage.getItem('refreshToken') : null;
+export function accessToken() {
+  return access;
 }
 
-function persist(token: string, refreshToken: string) {
+/** Wait for an existing startup refresh without starting one for every guest page. */
+export async function restoredAccess() {
+  if (pending) await pending.catch(() => null);
+  return accessToken();
+}
+
+export function setSession(data: LoginResponse | null) {
+  generation++;
+  pending = null;
+  access = data?.token ?? null;
+  update?.(data);
+}
+
+export function clearLegacyStorage() {
   if (typeof window === 'undefined') return;
-  localStorage.setItem('token', token);
-  if (refreshToken) localStorage.setItem('refreshToken', refreshToken);
-  tokenUpdater?.(token, refreshToken);
-}
-
-/** 用 refresh token 换取新的 access/refresh 令牌，返回新的 access token。 */
-export async function refreshAuthToken(): Promise<string> {
-  if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    const rt = getRefreshToken();
-    if (!rt) throw new Error('no refresh token');
-    const res: any = await refreshClient.post('/auth/refresh', { refreshToken: rt });
-    const body = res?.data;
-    if (!body || body.code !== 200 || !body.data?.token) {
-      throw new Error(body?.message || t('libUi.token.refreshFailed'));
-    }
-    const token = body.data.token as string;
-    const refreshToken = (body.data.refreshToken as string) || rt;
-    persist(token, refreshToken);
-    return token;
-  })();
   try {
-    return await refreshPromise;
-  } finally {
-    refreshPromise = null;
-  }
+    for (const key of ['token', 'refreshToken', 'user', 'permissions', 'userIdentityKey']) localStorage.removeItem(key);
+  } catch { /* Storage may be disabled. The session does not depend on it. */ }
+  document.cookie = 'token=; path=/; max-age=0; SameSite=Lax';
 }
 
-/** 清空本地认证信息（token / refreshToken / user / permissions / cookie）。 */
 export function clearAuthStorage() {
-  if (typeof window === 'undefined') return;
-  localStorage.removeItem('token');
-  localStorage.removeItem('refreshToken');
-  localStorage.removeItem('user');
-  localStorage.removeItem('permissions');
-  document.cookie = 'token=; path=/; max-age=0; SameSite=Lax';
+  rememberChoice(undefined);
+  setSession(null);
+  clearLegacyStorage();
+}
+
+export async function logoutSession() {
+  const res = await sessionClient.post('/auth/logout');
+  if (res.data?.code !== 200) throw new Error(t('libUi.token.refreshFailed'));
+  clearAuthStorage();
+}
+
+export class SessionUnavailable extends Error {}
+
+async function requestRefresh(epoch: number, retry: boolean): Promise<import('axios').AxiosResponse> {
+  try {
+    const response = await sessionClient.post('/auth/refresh');
+    if (!(response.data?.code >= 500)) return response;
+  } catch (error) {
+    if (!axios.isAxiosError(error) || (error.response && error.response.status < 500)) throw error;
+  }
+  if (retry) {
+    await new Promise(resolve => setTimeout(resolve, 350));
+    if (generation !== epoch) throw new Error(t('libUi.token.refreshFailed'));
+    return requestRefresh(epoch, false);
+  }
+  throw new SessionUnavailable();
+}
+
+export function refreshAuthToken(retry = false): Promise<string> {
+  if (pending) return pending;
+  const epoch = generation;
+  const request = requestRefresh(epoch, retry).then(({ data }) => {
+    if (epoch !== generation || data?.code !== 200 || !data?.data?.token) {
+      throw new Error(t('libUi.token.refreshFailed'));
+    }
+    setSession(data.data);
+    return data.data.token as string;
+  }).finally(() => {
+    if (pending === request) pending = null;
+  });
+  pending = request;
+  return request;
 }

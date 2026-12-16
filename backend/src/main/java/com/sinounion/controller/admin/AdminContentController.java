@@ -26,6 +26,23 @@ import java.util.stream.Collectors;
 public class AdminContentController {
 
     private final ContentItemService contentItemService;
+    private final com.sinounion.service.ContentHistory history;
+
+    @GetMapping("/{id}/versions")
+    @PreAuthorize("hasAuthority('core_module:view')")
+    public Result<?> versions(@PathVariable String moduleKey,@PathVariable long id) {
+        return Result.success(history.history(moduleKey,id));
+    }
+
+    @PostMapping("/{id}/versions/{version}/restore")
+    @PreAuthorize("hasAuthority('core_module:update')")
+    public Result<?> restore(@PathVariable String moduleKey,@PathVariable long id,@PathVariable long version,
+                             @RequestParam long expected) {
+        ContentItem item=contentItemService.restore(moduleKey,id,version,expected);
+        knowledgeSyncDispatcher.syncContentItem(item);
+        translationEnqueueService.enqueueEntity("content_item",item);
+        return Result.success(item);
+    }
     private final ContentCategoryService contentCategoryService;
     private final KnowledgeSyncDispatcher knowledgeSyncDispatcher;
     private final TranslationEnqueueService translationEnqueueService;

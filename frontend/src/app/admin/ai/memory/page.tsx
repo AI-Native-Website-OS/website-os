@@ -8,13 +8,7 @@ import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import { useI18n } from '@/i18n/I18nProvider';
 
-interface FileEntry {
-  role: string;
-  username: string;
-  filename: string;
-  line_count: number;
-  updated_at: string;
-}
+import type { MemoryFileInfo as FileEntry } from '@/types';
 
 export default function AdminAiMemory() {
   const { t } = useI18n();
@@ -31,8 +25,8 @@ export default function AdminAiMemory() {
   const loadFiles = useCallback(async () => {
     setLoading(true);
     try {
-      const res: any = await aiService.memory.listFiles();
-      setFiles(res.files || []);
+      const res = await aiService.memory.listFiles();
+      setFiles((res.files || []).map(file => ({...file, role: file.role ?? ''})));
     } catch { setFiles([]); }
     finally { setLoading(false); }
   }, []);
@@ -59,7 +53,7 @@ export default function AdminAiMemory() {
     setError('');
     setPreview(true);
     try {
-      const res: any = await aiService.memory.getFile(username, filename, role);
+      const res = await aiService.memory.getFile(username, filename, role);
       setContent(res.content || '');
     } catch {
       setError(t('common.loadFail'));

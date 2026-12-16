@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import config from '@/config';
+import { imagePath } from './imagePath';
 import { getLocale } from '@/lib/localeStore';
 import { t } from '@/i18n/translate';
 
@@ -9,13 +10,7 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function getImageUrl(path?: string): string {
-  if (!path) return '';
-  if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  const normalizedPath = path.startsWith('/') ? path : '/uploads/' + path;
-  // 根路径但非 /uploads/ 下的资源（如 /logo.png 等公开静态文件）由前端自身提供，直接返回
-  if (!normalizedPath.startsWith('/uploads/')) return normalizedPath;
-  const base = config.upload.baseUrl.replace(/\/+$/, '');
-  return base ? `${base}${normalizedPath}` : normalizedPath;
+  return imagePath(path, config.upload.baseUrl);
 }
 
 /**

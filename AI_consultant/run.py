@@ -25,6 +25,6 @@ if __name__ == "__main__":
     port = int(os.getenv("PYTHON_PORT", "8000"))
     reload_mode = "--reload" in sys.argv
     if reload_mode:
-        uvicorn.run("api:app", host=host, port=port, reload=True)
+        uvicorn.run("api:app", host=host, port=port, access_log=False, proxy_headers=False, reload=True)
     else:
-        uvicorn.run("api:app", host=host, port=port, reload=False)
+        uvicorn.run("api:app", host=host, port=port, access_log=False, proxy_headers=False, reload=False)

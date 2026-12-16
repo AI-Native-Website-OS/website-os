@@ -1,5 +1,7 @@
 'use client';
+import { t as buttonLabel } from '@/i18n/translate';
 
+import { sanitizeHtml, allowedRichUrl } from '@/lib/sanitizeHtml';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Plus, X, Bold, Italic, Underline, List, ListOrdered, Link, ImageIcon as ImageIconLucide, Palette, Trash2, Loader2 } from 'lucide-react';
 import * as LucideIcons from 'lucide-react';
@@ -210,7 +212,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
                         </span>
                       )}
                       {columns.length > 1 && (
-                        <button type="button" onClick={() => removeColumn(i)} className="p-0.5 text-gray-300 hover:text-red-500 flex-shrink-0">
+                        <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeColumn(i)} className="p-0.5 text-gray-300 hover:text-red-500 flex-shrink-0">
                           <X className="w-3 h-3" />
                         </button>
                       )}
@@ -236,7 +238,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
                   ))}
                   <td className="px-2 py-1.5 border-b border-gray-200" />
                   <td className="px-2 py-1.5 border-b border-gray-200 text-center">
-                    <button type="button" onClick={() => removeRow(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                    <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeRow(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
                   </td>
                 </tr>
               ))}
@@ -289,7 +291,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
             <div key={i} className="p-4 bg-gray-50 rounded-lg border border-gray-100">
               <div className="flex items-start justify-between mb-3">
                 <span className="text-xs text-gray-400 font-mono">{t('adminComp.blockModule.itemN', { n: i + 1 })}</span>
-                <button type="button" onClick={() => removeItem(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeItem(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
               </div>
               <div className="space-y-3">
                 <El errors={errors} errorKey={`mod_title_${i}`}>
@@ -345,7 +347,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
             <div key={i} className="p-4 bg-gray-50 rounded-lg border border-gray-100">
               <div className="flex items-start justify-between mb-3">
                 <span className="text-xs text-gray-400 font-mono">{t('adminComp.blockImageText.groupN', { n: i + 1 })}</span>
-                <button type="button" onClick={() => removeGroup(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeGroup(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
               </div>
               <div className="space-y-3">
                 <El errors={errors} errorKey={`img_group_img_${i}`}>
@@ -393,7 +395,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
             <div key={i} className="p-3 bg-gray-50 rounded-lg border border-gray-100">
               <div className="flex items-start justify-between mb-2">
                 <span className="text-xs text-gray-400 font-mono">{t('adminComp.blockTimeline.nodeN', { n: i + 1 })}</span>
-                <button type="button" onClick={() => removeNode(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                <button aria-label={buttonLabel('publicComp.remove')} type="button" onClick={() => removeNode(i)} className="p-1 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
               </div>
               <div className="space-y-2">
                 <El errors={errors} errorKey={`tl_date_${i}`}>
@@ -426,7 +428,7 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
 
   useEffect(() => {
     if (editorRef.current && type === 'rich_text') {
-      const val = data.content || '';
+      const val = sanitizeHtml(data.content);
       if (editorRef.current.innerHTML !== val) {
         editorRef.current.innerHTML = val;
       }
@@ -437,29 +439,29 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
   const execRichText = useCallback((cmd: string, val?: string) => {
     document.execCommand(cmd, false, val);
     if (editorRef.current) {
-      updateData('content', editorRef.current.innerHTML);
+      updateData('content', sanitizeHtml(editorRef.current.innerHTML));
     }
   }, [updateData]);
 
   const onEditorInput = useCallback(() => {
     if (editorRef.current) {
-      updateData('content', editorRef.current.innerHTML);
+      updateData('content', sanitizeHtml(editorRef.current.innerHTML));
     }
   }, [updateData]);
 
   const insertLink = () => {
     const url = prompt(t('adminComp.richText.promptLink'));
-    if (url) execRichText('createLink', url);
+    if (url && allowedRichUrl(url)) execRichText('createLink', url);
   };
 
   const insertImage = () => {
     const url = prompt(t('adminComp.richText.promptImage'));
-    if (url) execRichText('insertImage', url);
+    if (url && allowedRichUrl(url, true)) execRichText('insertImage', url);
   };
 
   const setHeading = (tag: string) => {
     document.execCommand('formatBlock', false, tag);
-    if (editorRef.current) updateData('content', editorRef.current.innerHTML);
+    if (editorRef.current) updateData('content', sanitizeHtml(editorRef.current.innerHTML));
   };
 
   const setColor = () => {
@@ -506,6 +508,13 @@ export default function BlockTypeEditor({ type, data, errors, updateData, imageR
             contentEditable
             suppressContentEditableWarning
             className="min-h-[200px] max-h-[400px] overflow-y-auto px-3 py-2 text-sm outline-none prose prose-sm max-w-none"
+            onDrop={event => event.preventDefault()}
+            onPaste={event => {
+              event.preventDefault();
+              const html = event.clipboardData.getData('text/html');
+              if (html) document.execCommand('insertHTML', false, sanitizeHtml(html));
+              else document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+            }}
             onInput={onEditorInput}
             onBlur={onEditorInput}
             data-placeholder={t('adminComp.richText.placeholder')}
