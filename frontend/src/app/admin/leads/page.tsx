@@ -36,7 +36,7 @@ export default function AdminLeads() {
   const admin = user?.role === 'SUPER_ADMIN';
   const readable = admin || (user?.role === 'SALES' && hasPermission('lead:view'));
   const editable = admin || hasPermission('lead:update');
-  const { statusLabel, statusColor, salesFields, salesLabels, sourcePageLabel } = useLeadFields();
+  const { statusLabel, statusColor } = useLeadFields();
   const openDetail = useLeadDetail();
   const [notice, setNotice] = useState<'success' | 'error' | null>(null);
   const changing = useRef(false);
@@ -282,7 +282,7 @@ export default function AdminLeads() {
         </select>
         <select value={sourcePageFilter} onChange={e => { setSourcePageFilter(e.target.value); setPage(1); }} className="w-40 px-3 py-2 border border-gray-300 rounded-lg text-sm">
           <option value="">{t('admin.ui.leads.allSourcePage')}</option>
-          {(filterOptions?.sourcePages || []).map(s => <option key={s} value={s}>{sourcePageLabel(s)}</option>)}
+          {(filterOptions?.sourcePages || []).map(s => <option key={s} value={s}>{filterOptions?.sourcePageTitles?.[s] || t('common.unknown')}</option>)}
         </select>
         <select value={ipFilter} onChange={e => { setIpFilter(e.target.value); setPage(1); }} className="w-40 px-3 py-2 border border-gray-300 rounded-lg text-sm">
           <option value="">{t('admin.ui.leads.allIp')}</option>
@@ -302,7 +302,7 @@ export default function AdminLeads() {
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
-        <table className="w-full min-w-[1620px] text-sm">
+        <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50">
               <th className="py-3 px-3 w-10">
@@ -319,7 +319,6 @@ export default function AdminLeads() {
               <th className="text-left py-3 px-3 font-medium text-gray-500">{t('admin.ui.leads.sourcePage')}</th>
               <th className="text-left py-3 px-3 font-medium text-gray-500">{t('admin.ui.leads.fieldIp')}</th>
               <th className="text-left py-3 px-3 font-medium text-gray-500">{t('admin.ui.leads.fieldCity')}</th>
-              {salesLabels.map(label => <th key={label} className="px-3 py-3 text-left text-gray-500">{label}</th>)}
               <th className="text-center py-3 px-3 font-medium text-gray-500">{t('common.actions')}</th>
             </tr>
           </thead>
@@ -342,10 +341,9 @@ export default function AdminLeads() {
                   </button>
                 </td>
                 <td className="py-3 px-3 text-gray-500 text-xs">{item.createdAt?.slice(0, 10)}</td>
-                <td className="py-3 px-3 text-gray-500 text-xs max-w-[160px] truncate" title={item.sourcePage}>{item.sourcePage ? sourcePageLabel(item.sourcePage) : '-'}</td>
+                <td className="py-3 px-3 text-gray-500 text-xs max-w-[160px] truncate" title={item.sourcePageTitle}>{item.sourcePageTitle || '-'}</td>
                 <td className="py-3 px-3 text-gray-500 text-xs font-mono">{item.ipAddress || '-'}</td>
                 <td className="py-3 px-3 text-gray-500 text-xs">{locationLabel(item, t('common.unknown'))}</td>
-                {salesFields(item).map((value, index) => <td key={salesLabels[index]} className="max-w-[150px] break-words p-3">{value ?? '—'}</td>)}
                 <td className="py-3 px-3 text-center">
                   <div className="flex items-center justify-center gap-1">
                     <button onClick={() => openDetail(item.id)} className="p-1.5 text-gray-500 hover:text-black hover:bg-gray-100 rounded-lg transition-colors" title={t('admin.ui.leads.viewDetail')}><Eye className="w-4 h-4" /></button>
@@ -354,13 +352,13 @@ export default function AdminLeads() {
                 </td>
               </tr>
             ))}
-            {loading && <tr><td colSpan={10 + salesLabels.length} className="py-12 text-center" role="status">{t('common.loading')}</td></tr>}
-            {failed && <tr><td colSpan={10 + salesLabels.length} className="py-12 text-center">
+            {loading && <tr><td colSpan={10} className="py-12 text-center" role="status">{t('common.loading')}</td></tr>}
+            {failed && <tr><td colSpan={10} className="py-12 text-center">
               <div role="alert">{t('admin.ui.leads.readFailed')}
                 <button type="button" onClick={() => void loadData()} className="ml-3 underline">{t('publicComp.retry')}</button>
               </div>
             </td></tr>}
-            {!failed && !loading && data?.records.length === 0 && <tr><td colSpan={10 + salesLabels.length} className="py-12 text-center text-gray-400">{t('common.empty')}</td></tr>}
+            {!failed && !loading && data?.records.length === 0 && <tr><td colSpan={10} className="py-12 text-center text-gray-400">{t('common.empty')}</td></tr>}
           </tbody>
         </table>
       </div>

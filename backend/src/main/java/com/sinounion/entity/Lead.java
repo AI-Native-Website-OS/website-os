@@ -25,6 +25,10 @@ public class Lead {
     private String sourcePage;
 
     @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private String sourcePageTitle;
+
+    @TableField(exist = false)
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private Long contentId;
 

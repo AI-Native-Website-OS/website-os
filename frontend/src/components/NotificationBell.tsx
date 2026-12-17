@@ -9,7 +9,6 @@ import { useLeadDetail } from '@/app/admin/leads/LeadDetail';
 import type { Lead } from '@/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import { t as translate } from '@/i18n/translate';
-import { urlToDisplayTitle } from '@/lib/pageDisplay';
 
 export default function NotificationBell() {
   const { t } = useI18n();
@@ -97,7 +96,7 @@ export default function NotificationBell() {
               <div className="px-4 py-8 text-center text-sm text-gray-400">{t('adminComp.leads.noRecords')}</div>
             ) : (
               leads.map((lead) => {
-                const sourcePage = urlToDisplayTitle(lead.sourcePage, t('admin.ui.dashboard.pageType.home'));
+                const sourcePage = lead.sourcePageTitle || t('common.unknown');
                 const detail = lead.requirement?.trim() || lead.interestArea?.trim() || '';
                 const summary = `${lead.name || t('common.guest')}：${sourcePage}${detail ? ` · ${detail}` : ''}`;
                 return (

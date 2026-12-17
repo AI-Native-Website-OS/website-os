@@ -7,7 +7,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { useAuth } from '@/hooks/useAuth';
 import { adminApi } from '@/lib/adminApi';
 import { locationLabel } from '@/lib/location';
-import { urlToDisplayTitle } from '@/lib/pageDisplay';
 import type { Lead } from '@/types';
 import FollowUp from './FollowUp';
 
@@ -29,12 +28,11 @@ export function useLeadFields() {
     const action = lead.actionType === 'consultation' ? t('adminComp.leads.salesConsultation') :
       lead.actionType === 'download' ? t('adminComp.leads.salesDownload') : lead.actionType;
     return [lead.jobTitle, lead.interestArea, lead.source, action, lead.resourceTitle,
-      level ? String(lead.score) + ' · ' + t('adminComp.leads.sales' + level) : undefined, lead.assignedTo];
+      level ? String(lead.score) + ' · ' + t('adminComp.leads.sales' + level) : undefined];
   };
-  const salesLabels = ['JobTitle','InterestArea','Channel','Action','ResourceTitle','Grade','Owner']
+  const salesLabels = ['JobTitle','InterestArea','Channel','Action','ResourceTitle','Grade']
     .map(key => t('adminComp.leads.sales' + key));
-  const sourcePageLabel = (url?: string | null) => urlToDisplayTitle(url, t('admin.ui.dashboard.pageType.home'));
-  return { statusLabel, statusColor, salesFields, salesLabels, sourcePageLabel };
+  return { statusLabel, statusColor, salesFields, salesLabels };
 }
 
 const LeadDetailContext = createContext<((id: number) => void) | null>(null);
@@ -71,7 +69,7 @@ function LeadDetailDialog({ id, onClose }: { id: number; onClose: () => void }) 
   const { user, hasPermission } = useAuth();
   const admin = user?.role === 'SUPER_ADMIN';
   const editable = admin || hasPermission('lead:update');
-  const { statusLabel, statusColor, salesFields, salesLabels, sourcePageLabel } = useLeadFields();
+  const { statusLabel, statusColor, salesFields, salesLabels } = useLeadFields();
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -114,7 +112,7 @@ function LeadDetailDialog({ id, onClose }: { id: number; onClose: () => void }) 
               <ViewField label={t('admin.ui.leads.fieldPhone')} value={selectedLead.phone} />
               <ViewField label={t('admin.ui.leads.colStatus')} value={statusLabel(selectedLead.status)} />
               <ViewField label={t('admin.ui.leads.fieldCreatedAt')} value={selectedLead.createdAt?.slice(0, 16)} />
-              <ViewField label={t('admin.ui.leads.fieldSourcePage')} value={selectedLead.sourcePage ? sourcePageLabel(selectedLead.sourcePage) : undefined} />
+              <ViewField label={t('admin.ui.leads.fieldSourcePage')} value={selectedLead.sourcePageTitle} />
               {salesFields(selectedLead).map((value,index) =>
                 <ViewField key={salesLabels[index]} label={salesLabels[index]} value={value} />)}
               <ViewField label={t('admin.ui.leads.fieldIp')} value={selectedLead.ipAddress} />

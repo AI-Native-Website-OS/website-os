@@ -56,7 +56,7 @@ final class LeadWorkbook {
                 row.createCell(2).setCellValue(lead.getPhone());
                 row.createCell(3).setCellValue(lead.getEmail() != null ? lead.getEmail() : "");
                 row.createCell(4).setCellValue(lead.getSource() != null ? lead.getSource() : "");
-                row.createCell(5).setCellValue(lead.getSourcePage() != null ? lead.getSourcePage() : "");
+                row.createCell(5).setCellValue(lead.getSourcePageTitle() != null ? lead.getSourcePageTitle() : "");
                 row.createCell(6).setCellValue(lead.getIpAddress() != null ? lead.getIpAddress() : "");
                 row.createCell(7).setCellValue(lead.getCountry() != null ? lead.getCountry() : "");
                 row.createCell(8).setCellValue(lead.getProvince() != null ? lead.getProvince() : "");

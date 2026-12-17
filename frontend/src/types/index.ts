@@ -107,6 +107,7 @@ export interface Lead {
   email?: string;
   source: string;
   sourcePage?: string;
+  sourcePageTitle?: string;
   ipAddress?: string;
   country?: string;
   province?: string;
@@ -143,6 +144,7 @@ export interface LeadFilterOptions {
   companies: string[];
   phones: string[];
   sourcePages: string[];
+  sourcePageTitles?: Record<string, string>;
   ips: string[];
   locations: string[];
 }

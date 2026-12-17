@@ -33,6 +33,7 @@ public class LeadServiceImpl implements LeadService {
     private final LeadMapper leadMapper;
     private final LeadActivityMapper activityMapper;
     private final LeadAccess access;
+    private final LeadPageTitles pageTitles;
 
     private QueryWrapper<Lead> filterScope() {
         Long owner = access.owner();
@@ -77,6 +78,7 @@ public class LeadServiceImpl implements LeadService {
     public Lead getLeadById(Long id) {
         Lead row = leadMapper.selectOne(access.scope().eq(Lead::getId, id));
         if (row == null) throw new BusinessException(404, "线索不存在或不可访问");
+        pageTitles.populate(Collections.singletonList(row));
         return row;
     }
 
@@ -169,7 +171,9 @@ public class LeadServiceImpl implements LeadService {
             wrapper.orderByDesc(Lead::getCreatedAt);
         }
         wrapper.orderByDesc(Lead::getId);
-        return leadMapper.selectPage(new Page<>(page, size), wrapper);
+        Page<Lead> result = leadMapper.selectPage(new Page<>(page, size), wrapper);
+        pageTitles.populate(result.getRecords());
+        return result;
     }
 
     @Override
@@ -179,6 +183,7 @@ public class LeadServiceImpl implements LeadService {
         vo.setCompanies(distinctValues("company"));
         vo.setPhones(distinctValues("phone"));
         vo.setSourcePages(distinctValues("source_page"));
+        vo.setSourcePageTitles(pageTitles.resolve(vo.getSourcePages()));
         vo.setIps(distinctValues("ip_address"));
         vo.setLocations(distinctLocations());
         return vo;
@@ -318,6 +323,7 @@ public class LeadServiceImpl implements LeadService {
         if (!hasText(sortBy)) wrapper.orderByDesc(Lead::getCreatedAt);
         wrapper.orderByDesc(Lead::getId);
         List<Lead> leads = leadMapper.selectList(wrapper);
+        pageTitles.populate(leads);
 
         LeadWorkbook.write(leads, idsForPage -> activityMapper.selectList(new LambdaQueryWrapper<LeadActivity>()
                         .in(LeadActivity::getLeadId, idsForPage)
