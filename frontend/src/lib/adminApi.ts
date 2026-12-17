@@ -399,5 +399,5 @@ export const adminApi = {
 export interface Analytics {
   uv: number; downloads: number; whitepapers: number; questions: number; canReadLeads: boolean;
   channels: { domain: string; ai: boolean; visits: number }[];
-  pages: { path: string; visits: number; leads?: number }[];
+  pages: { path: string; pageTitle?: string; visits: number; leads?: number }[];
 }

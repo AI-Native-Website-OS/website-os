@@ -886,7 +886,9 @@ export interface RagConfigUpdateRequest {
 export interface VisitSummary {
   id: number;
   pageUrl: string;
+  pageTitle?: string;
   referer: string;
+  refererTitle?: string | null;
   visitTime: string;
   signedIn: boolean;
   ipAddress?: string;

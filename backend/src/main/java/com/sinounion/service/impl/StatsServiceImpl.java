@@ -32,6 +32,7 @@ public class StatsServiceImpl implements StatsService {
     private final UserMapper userMapper;
     private final AiChatMapper aiChatMapper;
     private final ActivityTrendMapper activityTrendMapper;
+    private final LeadPageTitles pageTitles;
 
     private void requireInternal(String username) {
         User user = userMapper.findByUsername(username);
@@ -54,8 +55,15 @@ public class StatsServiceImpl implements StatsService {
             query.ge(PageView::getVisitTime, window.getStart()).lt(PageView::getVisitTime, window.getEnd());
         }
         Page<PageView> rows = pageViewMapper.selectPage(new Page<>(page, size), query);
-        return new PageResult<>(rows.getTotal(), rows.getPages(), rows.getCurrent(), rows.getSize(),
-                rows.getRecords().stream().map(VisitVO::new).collect(Collectors.toList()));
+        List<VisitVO> visits = rows.getRecords().stream().map(VisitVO::new).collect(Collectors.toList());
+        Set<String> paths = new LinkedHashSet<>();
+        for (VisitVO visit : visits) {
+            paths.add(visit.getPageUrl());
+            if (visit.getReferer().startsWith("/")) paths.add(visit.getReferer());
+        }
+        Map<String, String> titles = pageTitles.resolve(paths);
+        visits.forEach(visit -> visit.applyPageTitles(titles));
+        return new PageResult<>(rows.getTotal(), rows.getPages(), rows.getCurrent(), rows.getSize(), visits);
     }
 
     @Override
@@ -237,10 +245,12 @@ public class StatsServiceImpl implements StatsService {
         Map<String, long[]> pages = new TreeMap<>();
         addPages(pages, pageViewMapper.pageTotals(window), 0);
         if (canRead) addPages(pages, leadMapper.pageTotals(window, owner), 1);
+        Map<String, String> titles = pageTitles.resolve(pages.keySet());
         result.put("pages", pages.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]))
                 .map(e -> {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("path", e.getKey());
+                    item.put("pageTitle", titles.get(e.getKey()));
                     item.put("visits", e.getValue()[0]);
                     if (canRead) item.put("leads", e.getValue()[1]);
                     return item;

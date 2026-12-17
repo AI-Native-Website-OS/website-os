@@ -136,8 +136,10 @@ function Visits() {
             <tbody>{data.records.map(row => (
               <tr key={row.id} className="border-t border-gray-100">
                 <td className="whitespace-nowrap px-3 py-3">{row.visitTime?.replace('T',' ').slice(0,19)}</td>
-                <td className="max-w-xs break-all px-3 py-3">{row.pageUrl}</td>
-                <td className="max-w-xs break-all px-3 py-3">{row.referer || t('admin.ui.stats.visitDirect')}</td>
+                <td className="max-w-xs break-words px-3 py-3" title={row.pageUrl}>{row.pageTitle || row.pageUrl}</td>
+                <td className="max-w-xs break-words px-3 py-3" title={row.refererTitle ? row.referer : undefined}>
+                  {row.refererTitle || row.referer || t('admin.ui.stats.visitDirect')}
+                </td>
                 <td className="whitespace-nowrap px-3 py-3">{t(row.signedIn ? 'admin.ui.stats.visitSigned' : 'admin.ui.stats.visitGuest')}</td>
                 <td className="px-3 py-3 font-mono">{row.ipAddress || '-'}</td>
                 <td className="px-3 py-3">{locationLabel(row, t('common.unknown'))}</td>

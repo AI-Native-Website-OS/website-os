@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/** Resolve display names only after lead access checks. Never rewrite the stored source. */
+/** Resolve display names for authorized leads and analytics rows without rewriting paths. */
 @Component
 @RequiredArgsConstructor
 class LeadPageTitles {

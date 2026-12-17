@@ -56,8 +56,8 @@ export default function SourceReport() {
               {data.canReadLeads && <><th>{label('metricLeads')}</th><th>{label('ratio')}</th></>}
             </tr></thead>
             <tbody>{data.pages.map(row => <tr key={row.path} className="border-b">
-              <th scope="row" className="max-w-xs break-all py-2 text-left font-normal">
-                {row.path === '未知' ? t('common.unknown') : row.path}</th><td>{row.visits}</td>
+              <th scope="row" className="max-w-xs break-words py-2 text-left font-normal" title={row.path}>
+                {row.path === '未知' ? t('common.unknown') : row.pageTitle || row.path}</th><td>{row.visits}</td>
               {data.canReadLeads && <><td>{row.leads}</td>
                 <td>{row.visits && row.leads != null ? (100 * row.leads / row.visits).toFixed(1) + '%' : '—'}</td></>}
             </tr>)}</tbody>

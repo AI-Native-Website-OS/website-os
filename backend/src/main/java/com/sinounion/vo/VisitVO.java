@@ -6,6 +6,7 @@ import lombok.Getter;
 import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /** No account, device or visitor identifiers on the traffic list, including historical rows. */
@@ -13,7 +14,9 @@ import java.util.stream.Collectors;
 public class VisitVO {
     private Long id;
     private String pageUrl;
+    private String pageTitle;
     private String referer;
+    private String refererTitle;
     private LocalDateTime visitTime;
     private boolean signedIn;
     private Integer duration;
@@ -33,6 +36,11 @@ public class VisitVO {
         country = view.getCountry();
         province = view.getProvince();
         city = view.getCity();
+    }
+
+    public void applyPageTitles(Map<String, String> titles) {
+        pageTitle = titles.get(pageUrl);
+        refererTitle = titles.get(referer);
     }
 
     public static String publicPath(String raw) {
