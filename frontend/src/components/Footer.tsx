@@ -4,41 +4,44 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
 import { getImageUrl, getExternalLink } from '@/lib/utils';
-import { FooterConfig } from '@/types';
+import type { ContentItem, ContentModuleCategory, CoreModule, FooterConfig } from '@/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useSiteConfig } from '@/hooks/useSiteConfig';
 import { listUrl, categoryUrl, categoryFilterValue, detailUrl } from '@/lib/moduleConfig';
 
+const FOOTER_ITEM_LIMIT = 4;
+
 interface FooterColumn {
-  key: string;
+  href: string;
   name: string;
   items: { name: string; href: string }[];
 }
 
-async function fetchFooterColumn(m: any): Promise<FooterColumn> {
-  let items: { name: string; href: string }[] = [];
+async function fetchFooterColumn(m: CoreModule): Promise<FooterColumn> {
+  let items: FooterColumn['items'];
+  const sampleSize = FOOTER_ITEM_LIMIT + 1;
 
   if (m.moduleType === 1) {
     // 嵌套模块：直接使用启用分类（含无内容分类），与首页区块 / 列表页筛选保持一致
-    const catRes: any = await api.get(`/content/${m.moduleKey}/categories`).catch(() => ({ data: [] }));
-    const cats = (catRes.data || []) as any[];
-    items = cats
-      .filter((c: any) => c.name)
-      .map((c: any) => ({
+    const catRes = await api.get<ContentModuleCategory[]>(`/content/${m.moduleKey}/categories`).catch(() => ({ data: [] }));
+    items = (catRes.data || [])
+      .filter(c => c.name)
+      .slice(0, sampleSize)
+      .map(c => ({
         name: c.name,
         href: categoryUrl(m.moduleKey, categoryFilterValue(c)),
       }));
   } else {
-    const listRes: any = await api.get(`/content/${m.moduleKey}`, { params: { page: 1, size: 50 } }).catch(() => ({ data: { records: [] } }));
-    const records = (listRes.data?.records || []) as any[];
-    items = records.slice(0, 50).map((r: any) => ({
+    const listRes = await api.get<{ records: ContentItem[] }>(`/content/${m.moduleKey}`, {
+      params: { page: 1, size: sampleSize },
+    }).catch(() => ({ data: { records: [] } }));
+    items = (listRes.data?.records || []).map(r => ({
       name: r.title,
       href: detailUrl(m.moduleKey, r.slug),
     }));
   }
 
-  const count = m.moduleColumns && m.moduleColumns >= 1 && m.moduleColumns <= 6 ? m.moduleColumns : 4;
-  return { key: m.moduleKey, name: m.moduleName, items: items.slice(0, count) };
+  return { href: listUrl(m.moduleKey), name: m.moduleName, items };
 }
 
 export default function Footer() {
@@ -69,7 +72,7 @@ export default function Footer() {
         });
 
         allColumns.push({
-          key: 'faqs',
+          href: '/faqs',
           name: t('common.footer.faq'),
           items: [{ name: t('common.footer.faq'), href: '/faqs' }],
         });
@@ -106,12 +109,12 @@ export default function Footer() {
       <div className="max-w-[90rem] mx-auto px-5 sm:px-6 py-16">
         <div className="flex flex-nowrap justify-evenly gap-6 overflow-x-auto pb-2">
           {columns.map((col) => (
-            <div key={col.key} className="min-w-[140px] shrink-0">
+            <div key={col.href} className="min-w-[140px] shrink-0">
               <h3 className="text-sm font-semibold text-gray-900 mb-5 tracking-wide">
-                <Link href={col.key === 'faqs' ? '/faqs' : listUrl(col.key)} className="hover:text-black transition-colors">{col.name}</Link>
+                <Link href={col.href} className="hover:text-black transition-colors">{col.name}</Link>
               </h3>
               <ul className="space-y-3">
-                {col.items.map((item) => (
+                {col.items.slice(0, FOOTER_ITEM_LIMIT).map((item) => (
                   <li key={item.href}>
                     <Link
                       href={item.href}
@@ -121,6 +124,17 @@ export default function Footer() {
                     </Link>
                   </li>
                 ))}
+                {col.items.length > FOOTER_ITEM_LIMIT && (
+                  <li>
+                    <Link
+                      href={col.href}
+                      aria-label={t('common.footer.moreLabel', { name: col.name })}
+                      className="inline-block text-sm font-medium text-gray-700 transition-colors hover:text-black focus-visible:outline-offset-4"
+                    >
+                      {t('common.footer.more')}
+                    </Link>
+                  </li>
+                )}
               </ul>
             </div>
           ))}
