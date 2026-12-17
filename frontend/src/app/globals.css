@@ -278,6 +278,12 @@ html[lang="ja"] [data-lang] {
   outline: 3px solid #2563eb !important;
   outline-offset: 3px;
 }
+/* The home composer already shows focus on its rounded container. */
+@media (forced-colors: none) {
+  #section-hero textarea:focus-visible {
+    outline: none !important;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
