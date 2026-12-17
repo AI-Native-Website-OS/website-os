@@ -29,10 +29,6 @@ public interface UserMapper extends BaseMapper<User> {
     @Select("SELECT * FROM users WHERE phone = #{phone} AND deleted = 0")
     User findByPhone(String phone);
 
-    @Select("SELECT id, COALESCE(NULLIF(TRIM(real_name), ''), username) AS name FROM users " +
-            "WHERE role = 'SALES' AND user_type = 'INTERNAL' AND deleted = 0 AND status = 1 ORDER BY name, id")
-    List<Map<String, Object>> findSalesAssignees();
-
     @Select("SELECT * FROM users WHERE role = #{role} AND deleted = 0")
     List<User> findByRole(String role);
 

@@ -61,9 +61,7 @@ export const adminApi = {
       api.get<unknown, ApiResponse<import('@/types').LeadActivity[]>>('/admin/leads/' + id + '/activities'),
     addActivity: (id: number, content: string) =>
       api.post<unknown, ApiResponse<void>>('/admin/leads/' + id + '/activities', { activityType: 'note', content }),
-    assignees: () => api.get<unknown, ApiResponse<{ id: number; name: string }[]>>('/admin/leads/assignees'),
-    assign: (id: number, userId: number) =>
-      api.post<unknown, ApiResponse<void>>(`/admin/leads/${id}/assign`, null, { params: { userId } }),
+
     list: (params: {
       page?: number; size?: number; status?: string; keyword?: string;
       sortBy?: string; sortOrder?: string; startDate?: string; endDate?: string;

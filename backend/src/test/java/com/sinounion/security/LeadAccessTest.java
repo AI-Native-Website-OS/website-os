@@ -48,12 +48,10 @@ class LeadAccessTest {
     }
 
     @Test
-    void onlyAdministratorCanAssignEvenWhenSalesHasFunctionPermission() {
+    void legacyAssignmentGrantDoesNotExpandSalesScope() {
         LeadAccess sales = as("SALES", "INTERNAL", 1, "ROLE_SALES", "lead:view", "lead:assign");
         assertEquals(Long.valueOf(42), sales.owner());
-        assertThrows(BusinessException.class, sales::requireAdmin);
         LeadAccess admin = as("SUPER_ADMIN", "INTERNAL", 1, "ROLE_SUPER_ADMIN", "lead:view");
         assertNull(admin.owner());
-        assertDoesNotThrow(admin::requireAdmin);
     }
 }

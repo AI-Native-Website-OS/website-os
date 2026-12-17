@@ -1,5 +1,4 @@
 'use client';
-import AssignLead from './AssignLead';
 import { useLeadDetail, useLeadFields } from './LeadDetail';
 import { locationLabel } from '@/lib/location';
 import { showToast, operationToast } from '@/lib/toast';
@@ -13,7 +12,7 @@ import api from '@/lib/api';
 import { Lead, PageResult, LeadFilterOptions } from '@/types';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
-  Search, Eye, Download, ArrowUpDown, ArrowUp, ArrowDown, Trash2, Calendar, UserPlus
+  Search, Eye, Download, ArrowUpDown, ArrowUp, ArrowDown, Trash2, Calendar
 } from 'lucide-react';
 
 const STATUS_CYCLE = ['new', 'contacted', 'qualified', 'quoted', 'closed', 'invalid'];
@@ -39,8 +38,6 @@ export default function AdminLeads() {
   const editable = admin || hasPermission('lead:update');
   const { statusLabel, statusColor, salesFields, salesLabels, sourcePageLabel } = useLeadFields();
   const openDetail = useLeadDetail();
-  const [assignment, setAssignment] = useState<Lead | null>(null);
-  const [assigned, setAssigned] = useState(false);
   const [notice, setNotice] = useState<'success' | 'error' | null>(null);
   const changing = useRef(false);
   const notify = (ok: boolean) => {
@@ -110,8 +107,7 @@ export default function AdminLeads() {
 
   useEffect(() => {
     const onChanged = (event: Event) => {
-      if (!(event instanceof CustomEvent) || !['assigned', 'followed'].includes(event.detail)) return;
-      setAssigned(event.detail === 'assigned');
+      if (!(event instanceof CustomEvent) || event.detail !== 'followed') return;
       setNotice(null);
       void loadData();
     };
@@ -144,7 +140,6 @@ export default function AdminLeads() {
   const mutate = async (action: () => Promise<{code: number}>) => {
     if (changing.current) return;
     changing.current = true;
-    setAssigned(false);
     setNotice(null);
     try {
       const result = await action();
@@ -242,11 +237,9 @@ export default function AdminLeads() {
   return (
     <div>
       {ConfirmDialog}
-      {admin && assignment && <AssignLead lead={assignment} onClose={() => setAssignment(null)} />}
       {notice && <p data-feedback={notice} role={notice === 'error' ? 'alert' : 'status'} className="mb-3 text-sm">
         {t(notice === 'success' ? 'adminComp.leads.saved' : 'adminComp.leads.rejected')}
       </p>}
-      {assigned && <p role="status" className="mb-4 text-green-800">{t('admin.ui.leads.assignedOk')}</p>}
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold text-gray-900">{t('admin.page.leads')}</h1>
         <div className="flex items-center gap-2">
@@ -356,10 +349,6 @@ export default function AdminLeads() {
                 <td className="py-3 px-3 text-center">
                   <div className="flex items-center justify-center gap-1">
                     <button onClick={() => openDetail(item.id)} className="p-1.5 text-gray-500 hover:text-black hover:bg-gray-100 rounded-lg transition-colors" title={t('admin.ui.leads.viewDetail')}><Eye className="w-4 h-4" /></button>
-                    {admin && <button type="button" aria-label={t('admin.ui.leads.assignAction')} title={t('admin.ui.leads.assignAction')}
-                      onClick={() => setAssignment(item)} className="p-1.5 text-gray-500 hover:text-black hover:bg-gray-100 rounded-lg">
-                      <UserPlus className="w-4 h-4" />
-                    </button>}
                     <button disabled={!editable} onClick={() => handleDelete(item.id)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title={t('common.delete')}><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
                 </td>

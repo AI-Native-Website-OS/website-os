@@ -670,7 +670,6 @@ INSERT INTO permissions (code, name, module, description) VALUES
 ('whitepaper:delete',   '删除白皮书',     'whitepaper', '删除白皮书'),
 ('lead:view',           '查看线索',       'lead',       '查看线索列表和详情'),
 ('lead:update',         '编辑线索',       'lead',       '编辑线索信息'),
-('lead:assign',         '分配线索',       'lead',       '分配线索给销售人员'),
 ('lead:export',         '导出线索',       'lead',       '导出线索数据'),
 ('ai:knowledge:view',   '查看AI知识库',   'ai',         '查看AI知识库内容'),
 ('ai:knowledge:edit',   '编辑AI知识库',   'ai',         '编辑AI知识库内容'),

@@ -12,7 +12,7 @@ import java.util.List;
 @Mapper
 public interface PermissionMapper extends BaseMapper<Permission> {
 
-    @Select("SELECT p.* FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id WHERE rp.role = #{role}")
+    @Select("SELECT p.* FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id WHERE rp.role = #{role} AND p.code != 'lead:assign'")
     List<Permission> findByRole(String role);
 
     @Data
@@ -23,12 +23,12 @@ public interface PermissionMapper extends BaseMapper<Permission> {
 
     @Select({"<script>",
             "SELECT rp.role, p.code FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id",
-            "WHERE rp.role IN",
+            "WHERE p.code != 'lead:assign' AND rp.role IN",
             "<foreach collection='roles' item='role' open='(' separator=',' close=')'>#{role}</foreach>",
             "ORDER BY rp.role, p.id",
             "</script>"})
     List<Grant> findGrants(@Param("roles") List<String> roles);
 
-    @Select("SELECT * FROM permissions ORDER BY module, code")
+    @Select("SELECT * FROM permissions WHERE code != 'lead:assign' ORDER BY module, code")
     List<Permission> findAll();
 }

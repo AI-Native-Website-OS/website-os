@@ -51,10 +51,6 @@ public class LeadAccess {
         return actor().getId();
     }
 
-    public void requireAdmin() {
-        if (owner() != null) throw new BusinessException(403, "仅超级管理员可分配线索");
-    }
-
     public LambdaQueryWrapper<Lead> scope() {
         Long owner = owner();
         return new LambdaQueryWrapper<Lead>().eq(owner != null, Lead::getAssignedTo, owner);

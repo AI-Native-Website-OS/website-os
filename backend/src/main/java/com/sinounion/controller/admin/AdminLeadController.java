@@ -5,10 +5,8 @@ import com.sinounion.common.Result;
 import com.sinounion.dto.MergeLeadsDTO;
 import com.sinounion.entity.Lead;
 import com.sinounion.entity.LeadActivity;
-import com.sinounion.mapper.UserMapper;
 import com.sinounion.service.LeadService;
 import com.sinounion.security.LeadAccess;
-import java.util.Map;
 import com.sinounion.vo.DuplicateGroupVO;
 import com.sinounion.vo.LeadFilterOptionsVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,15 +26,7 @@ import java.util.List;
 public class AdminLeadController {
 
     private final LeadService leadService;
-    private final UserMapper userMapper;
     private final LeadAccess access;
-
-    @GetMapping("/assignees")
-    @PreAuthorize("hasAuthority('lead:assign')")
-    public Result<List<Map<String, Object>>> assignees() {
-        access.requireAdmin();
-        return Result.success(userMapper.findSalesAssignees());
-    }
 
     @Operation(summary = "获取线索列表")
     @GetMapping
@@ -74,18 +64,10 @@ public class AdminLeadController {
     }
 
     @Operation(summary = "更新线索")
-    @PutMapping("/{id}")
+    @PutMapping("/{id:\\d+}")
     @PreAuthorize("hasAuthority('lead:update')")
     public Result<Lead> update(@PathVariable Long id, @Valid @RequestBody Lead lead) {
         return Result.success(leadService.updateLead(id, lead));
-    }
-
-    @Operation(summary = "分配线索")
-    @PostMapping("/{id}/assign")
-    @PreAuthorize("hasAuthority('lead:assign')")
-    public Result<Void> assign(@PathVariable Long id, @RequestParam Long userId) {
-        leadService.assignLead(id, userId);
-        return Result.success(null);
     }
 
     @Operation(summary = "更新线索状态")
@@ -128,7 +110,7 @@ public class AdminLeadController {
     }
 
     @Operation(summary = "删除线索")
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id:\\d+}")
     @PreAuthorize("hasAuthority('lead:update')")
     public Result<Void> delete(@PathVariable Long id) {
         leadService.deleteLead(id);

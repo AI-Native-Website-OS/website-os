@@ -5,8 +5,6 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sinounion.common.BusinessException;
 import com.sinounion.entity.Lead;
-import com.sinounion.entity.User;
-import com.sinounion.mapper.UserMapper;
 import com.sinounion.security.LeadAccess;
 import java.util.Collections;
 import com.sinounion.entity.LeadActivity;
@@ -35,7 +33,6 @@ public class LeadServiceImpl implements LeadService {
     private final LeadMapper leadMapper;
     private final LeadActivityMapper activityMapper;
     private final LeadAccess access;
-    private final UserMapper users;
 
     private QueryWrapper<Lead> filterScope() {
         Long owner = access.owner();
@@ -64,7 +61,7 @@ public class LeadServiceImpl implements LeadService {
     public Lead updateLead(Long id, Lead lead) {
         lockVisible(Collections.singletonList(id));
         if (lead.getAssignedTo() != null && !lead.getAssignedTo().equals(getLeadById(id).getAssignedTo())) {
-            throw new BusinessException(403, "请使用分配操作");
+            throw new BusinessException(403, "不支持修改线索负责人");
         }
         lead.setAssignedTo(null);
         lead.setActionType(null);
@@ -213,22 +210,6 @@ public class LeadServiceImpl implements LeadService {
 
     private boolean hasText(String s) {
         return s != null && !s.trim().isEmpty();
-    }
-
-    @Override
-    @Transactional
-    public void assignLead(Long leadId, Long userId) {
-        access.requireAdmin();
-        User target = users.selectById(userId);
-        if (target == null || !Integer.valueOf(1).equals(target.getStatus())
-                || !"INTERNAL".equals(target.getUserType()) || !"SALES".equals(target.getRole())) {
-            throw new BusinessException(400, "请选择在用销售账号");
-        }
-        lockVisible(Collections.singletonList(leadId));
-        Lead lead = getLeadById(leadId);
-        lead.setAssignedTo(userId);
-        lead.setStatus("contacted");
-        leadMapper.updateById(lead);
     }
 
     @Override

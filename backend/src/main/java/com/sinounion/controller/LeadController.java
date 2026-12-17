@@ -19,7 +19,7 @@ import javax.validation.Valid;
 
 /**
  * 前台公开线索接口：仅保留访客提交线索所需的最小写入能力。
- * 线索的查询、状态更新、指派、跟进记录等管理操作统一由 {@link com.sinounion.controller.admin.AdminLeadController}
+ * 线索的查询、状态更新、跟进记录等管理操作统一由 {@link com.sinounion.controller.admin.AdminLeadController}
  * 在 /admin/leads 下提供并做权限校验，避免匿名用户读写全部线索。
  */
 @Tag(name = "线索管理", description = "前台线索提交接口")

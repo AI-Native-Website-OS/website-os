@@ -21,7 +21,6 @@ public interface LeadService {
                         String startDate, String endDate, String name, String company, String phone,
                         String sourcePage, String ipAddress, String location);
     LeadFilterOptionsVO getFilterOptions();
-    void assignLead(Long leadId, Long userId);
     void updateLeadStatus(Long leadId, String status);
     void addLeadActivity(Long leadId, LeadActivity activity);
     List<LeadActivity> getLeadActivities(Long leadId);

@@ -63,7 +63,7 @@ public class SecurityConfig {
             .authorizeRequests()
                 .antMatchers("/actuator", "/actuator/**").denyAll()
                 // 前台仅允许匿名提交线索：创建线索与访客行为建线索；
-                // 线索的查询/详情/状态/指派/跟进等管理能力在 /admin/leads 下并受权限保护。
+                // 线索的查询/详情/状态/跟进等管理能力在 /admin/leads 下并受权限保护。
                 .antMatchers(org.springframework.http.HttpMethod.POST, "/leads", "/leads/from-visitor").permitAll()
                 .antMatchers(
                     "/ready",
