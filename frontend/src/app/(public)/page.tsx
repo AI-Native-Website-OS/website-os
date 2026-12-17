@@ -39,7 +39,7 @@ import { useChatQuota } from '@/hooks/useChatQuota';
 import { isValidPhone, isValidEmail } from '@/lib/validators';
 
 import { currentChoice } from '@/lib/homeChoice';
-import { recommendedEntry, moduleHref, listUrl, isSystemPageModuleKey } from '@/lib/moduleConfig';
+import { recommendedEntry, listUrl, isSystemPageModuleKey } from '@/lib/moduleConfig';
 import Footer from '@/components/Footer';
 
 import SeoHead from '@/components/SeoHead';
@@ -411,28 +411,12 @@ export default function HomePage() {
                   <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                 </Link>
               )}
-              {entryModules.length > 0 && (
-                <nav aria-label={t('publicHome.moduleLabel')} className="mx-auto mt-6 grid grid-cols-2 gap-x-4 gap-y-3 md:flex md:justify-center md:gap-8">
-                  {entryModules.map(module => (
-                    <Link key={module.moduleKey} href={moduleHref(module)}
-                      className="group min-w-0 rounded-md py-1.5 text-left md:max-w-48">
-                      <span className="flex items-center gap-2 font-semibold text-black group-hover:underline">
-                        {module.moduleTitle || module.moduleName}
-                        <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
-                      </span>
-                      {!site.description && module.moduleDescription && (
-                        <span className="mt-1 block break-words text-sm leading-snug text-gray-600">{module.moduleDescription}</span>
-                      )}
-                    </Link>
-                  ))}
-                </nav>
-              )}
               {!historyLoading && (site.name ? (
                 <p style={textStyleToCss(welcomeStyle)} className="mt-7 text-lg text-gray-700">
                   {welcomeMessage || t('publicHome.welcomeDefault')}
                 </p>
               ) : (
-                <h1 style={textStyleToCss(welcomeStyle)} className="mt-5 text-3xl font-semibold tracking-tight text-black md:text-5xl">
+                <h1 style={textStyleToCss(welcomeStyle)} className="mt-5 first:mt-0 text-3xl font-semibold tracking-tight text-black md:text-5xl">
                   {welcomeMessage || t('publicHome.welcomeDefault')}
                 </h1>
               ))}
