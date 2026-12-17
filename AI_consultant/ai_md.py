@@ -148,7 +148,7 @@ def _render_home() -> str:
     if about_row:
         sb.append(f"\n## {about_label}\n")
         sb.append(f"- [{about_label}]({_md_url(base, '/about')})")
-    sb.append(f"\n- [AI Facts]({_md_url(base, '/ai-facts')})")
+    sb.append(f"\n- [AI Facts]({base}/api/ai-facts/page)")
     sb.append("\n## 常见问题\n")
     sb.append(f"- [常见问题]({_md_url(base, '/faqs')})")
     if contacts:

@@ -67,7 +67,7 @@ export default function FactPanel({ edit, review }: { edit: boolean; review: boo
 
   return <section className="space-y-5 max-w-4xl text-sm">
     <div className="flex items-center gap-5"><h2 className="font-semibold text-lg">{t('revisions.publicFacts')}</h2>
-      <a href="/ai-facts" target="_blank" rel="noreferrer" className="underline">{t('revisions.open')}</a>
+      <a href="/api/ai-facts/page" target="_blank" rel="noreferrer" className="underline">{t('revisions.open')}</a>
       <button className={action} onClick={load}>{t('revisions.refresh')}</button></div>
     {edit && <form className="grid gap-4 bg-white border rounded-xl p-5"
       onSubmit={e => { e.preventDefault(); void submit(draft); }}>

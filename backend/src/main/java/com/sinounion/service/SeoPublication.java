@@ -44,7 +44,7 @@ public class SeoPublication {
         String base = site.currentBaseUrl();
         Map<String,SeoConfig> pages = new LinkedHashMap<>();
         add(pages,"faq",null,base+"/faqs","常见问题",null);
-        add(pages,"ai-facts",null,base+"/ai-facts","AI Facts",null);
+        add(pages,"ai-facts",null,base+"/api/ai-facts/page","AI Facts",null);
         jdbc.query("SELECT module_key,coalesce(nullif(module_title,''),module_name),module_description "
                 + "FROM core_modules WHERE status=1 AND deleted=0 ORDER BY sort_order,id", rs -> {
             String type=rs.getString(1);
@@ -141,6 +141,10 @@ public class SeoPublication {
     private void validate(Page page) {
         if (page==null || page.config==null) throw new BusinessException(400,"缺少页面");
         SeoConfig c=page.config, expected=catalog().get(key(c));
+        // Only normalize the former public URL of this site. Keep all other canonical checks.
+        if (expected!=null && "page:ai-facts".equals(key(c))
+                && (site.currentBaseUrl()+"/ai-facts").equals(c.getCanonicalUrl()))
+            c.setCanonicalUrl(expected.getCanonicalUrl());
         String image=c.getOgImage();
         if (site.currentBaseUrl().isEmpty() || expected==null || !expected.getPageType().equals(c.getPageType())
                 || !expected.getCanonicalUrl().equals(c.getCanonicalUrl())

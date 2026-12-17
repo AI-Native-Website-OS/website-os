@@ -61,6 +61,7 @@ class LeadPageTitles {
                 case "login": return "登录";
                 case "register": return "注册";
                 case "user-center": return "用户中心";
+                case "api/ai-facts/page":
                 case "ai-facts": return "AI Facts";
                 case "detail":
                 case "list/detail":

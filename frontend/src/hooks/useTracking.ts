@@ -144,6 +144,7 @@ export function useTracking(options: UseTrackingOptions = {}) {
   const inferPageType = (path: string, params: URLSearchParams): string => {
     const parts = path.split('/').filter(Boolean);
     if (parts.length === 0) return 'home';
+    if (parts.join('/') === 'api/ai-facts/page') return 'ai-facts';
     if (parts[0] === 'list') {
       // 内容模块 key 动态（如 demo-product / products），直接作为 pageType，
       // 由后端按 core_modules(module_key, is_system=0) 判定是否内容页
