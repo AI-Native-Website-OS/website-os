@@ -93,7 +93,7 @@ function PermManageModal({ open, onClose, onSaved }: { open: boolean; onClose: (
   };
 
   if (!open) return null;
-  const modules = [...new Set(permissions.map(p => p.module))].sort();
+  const modules = [...new Set(permissions.map(p => p.module))].sort((a, b) => a.localeCompare(b));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
