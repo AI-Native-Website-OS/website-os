@@ -649,7 +649,8 @@ export default function HomePage() {
       {/* ===== Blocks from Admin ===== */}
       <HomeRetry source={sections} name={t('publicHome.sectionLabel')} />
       {sections.items.map((s, i) => (
-        <BlockRenderer key={s.id} section={s} index={i} />
+        <BlockRenderer key={s.id} section={s} index={i}
+          className={s.sectionType === 'carousel' && s.title?.trim() === '资质荣誉' ? '[&_.block-carousel]:max-w-[50rem]' : ''} />
       ))}
       {/* ===== Screen 8: CTA ===== */}
       <section id="section-cta" className="py-16 bg-gradient-to-b from-gray-50 to-white text-black">
