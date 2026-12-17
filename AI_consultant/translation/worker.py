@@ -8,7 +8,7 @@
 import logging
 import threading
 import time
-from typing import List
+from typing import List, Optional
 
 from sqlalchemy import text as sqltext
 
@@ -75,7 +75,7 @@ def _upsert_entry(conn, job: dict, translated: str):
     )
 
 
-def _mark(conn, job_id: int, status: str, error: str = None):
+def _mark(conn, job_id: int, status: str, error: Optional[str] = None):
     conn.execute(
         sqltext("UPDATE translation_jobs SET status=:s, error=:e, updated_at=now() WHERE id=:id"),
         {"s": status, "e": error, "id": job_id},
