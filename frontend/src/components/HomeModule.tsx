@@ -54,7 +54,8 @@ function CardSection({module:m,index,source,counts,cards,label,href}: Base & {
           {cards.map((line, index) => (
             <motion.div key={line.id} initial={{ opacity: 0, y: 10 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: index * 0.05 }}>
               <Link href={line.href} className="block p-4 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors group h-full">
-                {line.coverImage && <SiteImage src={line.coverImage} alt={line.name} className="w-full h-auto rounded-lg mb-3" />}
+                {line.coverImage && <SiteImage src={line.coverImage} alt={line.name}
+                  naturalRatio={m.moduleKey === 'solutions'} className="w-full h-auto rounded-lg mb-3" />}
                 <h3 className="text-lg font-semibold text-black mb-1 group-hover:text-gray-700 line-clamp-2">{line.name}</h3>
                 <p className="text-base text-gray-500 leading-relaxed line-clamp-2">{line.description}</p>
               </Link>

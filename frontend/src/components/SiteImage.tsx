@@ -8,6 +8,7 @@ type Props = {
   alt: string;
   width?: number;
   height?: number;
+  naturalRatio?: boolean;
   priority?: boolean;
   className?: string;
   fit?: 'cover' | 'contain';
@@ -15,11 +16,11 @@ type Props = {
 };
 
 export default function SiteImage({
-  src, alt, width = 640, height = 360, priority = false, className = '', fit = 'contain', onUnavailable,
+  src, alt, width = 640, height = 360, naturalRatio = false, priority = false, className = '', fit = 'contain', onUnavailable,
 }: Props) {
   const url = getImageUrl(src);
   const [failed, setFailed] = useState<string | null>(null);
-  const ratio = width > 0 && height > 0 ? width + ' / ' + height : '16 / 9';
+  const ratio = naturalRatio ? undefined : (width > 0 && height > 0 ? width + ' / ' + height : '16 / 9');
   if (!url || failed === url) {
     return (
       <span role={alt ? 'img' : undefined} aria-hidden={alt ? undefined : true} aria-label={alt || undefined} style={{ aspectRatio: ratio }}
@@ -29,7 +30,7 @@ export default function SiteImage({
     );
   }
   return (
-    <img src={url} alt={alt} width={width} height={height} className={className}
+    <img src={url} alt={alt} width={naturalRatio ? undefined : width} height={naturalRatio ? undefined : height} className={className}
       style={priority ? undefined : { aspectRatio: ratio, objectFit: fit }}
       loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'}
       decoding="async" onError={() => { setFailed(url); onUnavailable?.(); }} />
