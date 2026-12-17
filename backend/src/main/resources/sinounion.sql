@@ -453,7 +453,7 @@ CREATE TABLE IF NOT EXISTS editorial_versions (
     reviewer_id BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     published_at TIMESTAMPTZ,
-    CONSTRAINT independent_review CHECK (kind = 'seo' OR reviewer_id IS NULL OR reviewer_id <> author_id)
+    CONSTRAINT independent_review CHECK (kind IN ('seo','generated') OR reviewer_id IS NULL OR reviewer_id <> author_id)
 );
 CREATE INDEX IF NOT EXISTS idx_editorial_target ON editorial_versions(kind,target,id DESC);
 

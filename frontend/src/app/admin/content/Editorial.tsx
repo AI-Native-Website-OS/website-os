@@ -7,7 +7,7 @@ import aiApi from '@/lib/aiApi';
 import type { ApiResponse } from '@/types';
 
 type Draft = {sourceId:number; format:string; module:string|null; category:number|null; title:string; body:string; target?:string};
-type Version = {id:number; created:string; payload:string; pending:boolean; published:boolean; mine:boolean; rejected:boolean};
+type Version = {id:number; created:string; payload:string; pending:boolean; published:boolean; rejected:boolean};
 type Catalog = {versions:Version[]; sources:{id:number;title:string;module:string}[];
   destinations:{module:string;label:string;category?:number|null;name?:string|null}[]};
 const empty:Draft = {sourceId:0,format:'article',module:null,category:null,title:'',body:''};
@@ -92,7 +92,7 @@ export default function Editorial() {
           <p className="whitespace-pre-wrap break-words my-3">{row.body}</p>
           <div className="flex flex-wrap gap-2">
             {edit && <button className={button} onClick={()=>setDraft(row)}>{label('revise')}</button>}
-            {review && v.pending && !v.mine && <>
+            {review && v.pending && <>
               <button className={button} onClick={()=>action('publish')}>{label('publish')}</button>
               <button className={button} onClick={()=>action('reject')}>{label('reject')}</button>
             </>}

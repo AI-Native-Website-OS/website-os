@@ -20,7 +20,7 @@ export const zh = {
   "rejected": "已驳回",
   "expired": "已过期",
   "failed": "操作失败，请确认权限和资料发布状态后重试。",
-  "review": "请核对事实、授权及发布栏目。生成建议仅供参考，提交后须由另一名审核人发布。",
+  "review": "请核对事实、授权及发布栏目。提交后，具有审核权限的作者可自行审核发布或驳回。",
   "new": "新建稿件",
   "saved": "已保存，请查看版本记录。",
   "retry": "重新读取"
@@ -47,7 +47,7 @@ export const en = {
   "rejected": "Rejected",
   "expired": "Superseded",
   "failed": "Check permissions and source availability and retry.",
-  "review": "Check facts, rights and destination. A second reviewer must approve before publication.",
+  "review": "Check facts, rights and destination. Authors with review permission can approve and publish or reject their own drafts.",
   "new": "New draft",
   "saved": "Saved. See version history.",
   "retry": "Reload"

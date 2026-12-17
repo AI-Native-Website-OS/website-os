@@ -118,6 +118,12 @@ public class SqlSchemaBootstrap {
             recordVersion("2.1.0-12");
         }
         recordVersion("2.1.0-13");
+        if (!hasVersion("2.1.0-14")) {
+            jdbcTemplate.execute("ALTER TABLE editorial_versions DROP CONSTRAINT IF EXISTS independent_review, "
+                    + "ADD CONSTRAINT independent_review CHECK (kind IN ('seo','generated') "
+                    + "OR reviewer_id IS NULL OR reviewer_id <> author_id)");
+            recordVersion("2.1.0-14");
+        }
         jdbcTemplate.update("INSERT INTO role_permissions (role, permission_id) "
                 + "SELECT 'SUPER_ADMIN', id FROM permissions ON CONFLICT (role, permission_id) DO NOTHING");
     }

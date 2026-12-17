@@ -59,7 +59,7 @@ public class EditorialVersions {
         Map<String,Object> row = find(kind,id);
         long base = current(kind,row.get("target").toString());
         int changed = jdbc.update("UPDATE editorial_versions SET reviewer_id=?,published_at=now() "
-                + "WHERE id=? AND kind=? AND (kind='seo' OR author_id<>?) AND based_on=? AND reviewer_id IS NULL AND published_at IS NULL",user,id,kind,user,base);
+                + "WHERE id=? AND kind=? AND (kind IN ('seo','generated') OR author_id<>?) AND based_on=? AND reviewer_id IS NULL AND published_at IS NULL",user,id,kind,user,base);
         if (changed != 1) throw new BusinessException(409,"当前版本不可审核，请检查权限与版本状态");
         return decode(row,type);
     }
@@ -68,7 +68,7 @@ public class EditorialVersions {
     public void reject(String kind,long id,long user) {
         Map<String,Object> row=find(kind,id);
         long base=current(kind,row.get("target").toString());
-        int changed=jdbc.update("UPDATE editorial_versions SET reviewer_id=? WHERE id=? AND kind=? AND (kind='seo' OR author_id<>?) "
+        int changed=jdbc.update("UPDATE editorial_versions SET reviewer_id=? WHERE id=? AND kind=? AND (kind IN ('seo','generated') OR author_id<>?) "
                 + "AND based_on=? AND reviewer_id IS NULL AND published_at IS NULL",user,id,kind,user,base);
         if (changed!=1) throw new BusinessException(409,"不可审核当前版本");
     }

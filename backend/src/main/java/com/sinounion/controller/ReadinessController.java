@@ -29,8 +29,8 @@ public class ReadinessController {
         if (availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC) {
             try {
                 Integer count = jdbc.queryForObject("SELECT count(DISTINCT version) FROM website_schema_history "
-                        + "WHERE version IN ('2.1.0-01','2.1.0-02','2.1.0-03','2.1.0-04','2.1.0-05','2.1.0-06','2.1.0-07','2.1.0-08','2.1.0-09','2.1.0-10','2.1.0-11','2.1.0-12','2.1.0-13')", Integer.class);
-                if (Integer.valueOf(13).equals(count)) return ResponseEntity.ok().build();
+                        + "WHERE version IN ('2.1.0-01','2.1.0-02','2.1.0-03','2.1.0-04','2.1.0-05','2.1.0-06','2.1.0-07','2.1.0-08','2.1.0-09','2.1.0-10','2.1.0-11','2.1.0-12','2.1.0-13','2.1.0-14')", Integer.class);
+                if (Integer.valueOf(14).equals(count)) return ResponseEntity.ok().build();
             } catch (DataAccessException unavailable) {
                 // No database diagnostics in the probe response.
             }
