@@ -458,7 +458,7 @@ export default function HomePage() {
                       )}
                       <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
                         message.role === 'user'
-                          ? 'bg-gradient-to-br from-gray-800 to-black text-white shadow-sm'
+                          ? 'bg-gray-800 bg-gradient-to-br from-gray-800 to-black text-white shadow-sm'
                           : 'bg-white/70 backdrop-blur-md border border-gray-200/50 text-black shadow-sm'
                       }`}>
                       {message.role === 'assistant' && thinkingEnabled && message.reasoning && (
