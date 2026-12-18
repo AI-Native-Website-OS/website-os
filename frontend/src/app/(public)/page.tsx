@@ -38,8 +38,7 @@ import { useChatQuota } from '@/hooks/useChatQuota';
 
 import { isValidPhone, isValidEmail } from '@/lib/validators';
 
-import { currentChoice } from '@/lib/homeChoice';
-import { recommendedEntry, listUrl, isSystemPageModuleKey } from '@/lib/moduleConfig';
+import { listUrl, isSystemPageModuleKey } from '@/lib/moduleConfig';
 import Footer from '@/components/Footer';
 
 import SeoHead from '@/components/SeoHead';
@@ -117,7 +116,7 @@ function TypewriterMarkdown({ content, animate, onTick }: { content: string; ani
 }
 
 export default function HomePage() {
-  const { user, loading: restoringSession } = useAuth();
+  const { user } = useAuth();
   const { siteConfig } = useSiteConfig();
   const site = toSiteIdentity(siteConfig);
   const { t, locale } = useI18n();
@@ -146,10 +145,6 @@ export default function HomePage() {
   const sections = useHomeList<HomeSection>('/home/sections');
   const modules = useHomeList<CoreModule>('/core-modules');
   const coreModules = useMemo(() => modules.items.filter(m => m.status === 1 && !isSystemPageModuleKey(m.moduleKey)), [modules.items]);
-  const entry = useMemo(() => {
-    if (restoringSession || typeof document === 'undefined') return null;
-    return recommendedEntry(currentChoice(user?.id), document.referrer, modules.items, resources.items);
-  }, [restoringSession, user?.id, modules.items, resources.items]);
   const homeCases = useMemo(() => shuffleArray(cases.items).slice(0, 4), [cases.items]);
   const homeProductCounts = useMemo(() => {
     const result: Record<string, number> = Object.create(null);
@@ -402,14 +397,6 @@ export default function HomePage() {
                 <p className="mx-auto mt-4 max-w-3xl break-words text-base leading-relaxed text-gray-700 md:text-lg">
                   {site.description}
                 </p>
-              )}
-              {entry && (
-                <Link href={entry.href} data-home-recommendation=""
-                  className="mt-5 inline-flex max-w-full items-center gap-2 rounded-full bg-black px-5 py-2.5 text-sm font-medium text-white hover:bg-gray-800 focus-visible:outline-offset-4">
-                  <span className="text-gray-300">{t('publicHome.recommended')}</span>
-                  <span className="break-words">{entry.label}</span>
-                  <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
-                </Link>
               )}
             </div>
           )}
