@@ -393,15 +393,15 @@ export default function HomePage() {
         <div className="flex-1 flex flex-col items-center justify-center px-6 pb-12 max-w-[90rem] mx-auto w-full relative z-10">
           {messages.length === 0 && (
             <div className="relative mb-5 w-full max-w-4xl text-center">
-              {site.name && (
-                <>
-                  <h1 className="break-words text-3xl font-semibold tracking-tight text-black md:text-5xl">{site.name}</h1>
-                  {site.description && (
-                    <p className="mx-auto mt-4 max-w-3xl break-words text-base leading-relaxed text-gray-700 md:text-lg">
-                      {site.description}
-                    </p>
-                  )}
-                </>
+              {!historyLoading && (
+                <h1 style={textStyleToCss(welcomeStyle)} className="break-words text-3xl font-semibold tracking-tight text-black md:text-5xl">
+                  {welcomeMessage.trim() || t('publicHome.welcomeDefault')}
+                </h1>
+              )}
+              {site.name && site.description && (
+                <p className="mx-auto mt-4 max-w-3xl break-words text-base leading-relaxed text-gray-700 md:text-lg">
+                  {site.description}
+                </p>
               )}
               {entry && (
                 <Link href={entry.href} data-home-recommendation=""
@@ -411,15 +411,6 @@ export default function HomePage() {
                   <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                 </Link>
               )}
-              {!historyLoading && (site.name ? (
-                <p style={textStyleToCss(welcomeStyle)} className="mt-7 text-lg text-gray-700">
-                  {welcomeMessage || t('publicHome.welcomeDefault')}
-                </p>
-              ) : (
-                <h1 style={textStyleToCss(welcomeStyle)} className="mt-5 first:mt-0 text-3xl font-semibold tracking-tight text-black md:text-5xl">
-                  {welcomeMessage || t('publicHome.welcomeDefault')}
-                </h1>
-              ))}
             </div>
           )}
           <HomeRetry source={{ failed: chatUnavailable, retry: () => retryChat.current() }} name={t('publicHome.dotAiChat')} />
