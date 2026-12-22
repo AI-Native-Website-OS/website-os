@@ -42,6 +42,10 @@ AI_consultant/memories/
 graphify-out/
 AGENTS.md
 docs/
+!/AGENTS.md
+!/docs/
+/docs/*
+!/docs/v2.1.0/
 
 # ─── 用户上传文件 ───
 uploads/
@@ -51,3 +55,5 @@ doc/
 intent/
 plan/
 spec/
+
+/frontend/public/vendor/swagger-ui/
