@@ -6,13 +6,8 @@ import com.sinounion.entity.SeoConfig;
 import com.sinounion.entity.SystemConfig;
 import com.sinounion.mapper.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -73,17 +68,10 @@ class PublicSeoTest {
         assertEquals("", site.getPublicConfig().get("companyName"));
     }
 
-    @Test void htmlIsPerPageAndEscapedWithoutCountingViews(@TempDir Path dist) throws Exception {
-        String template = "<html><head><title>旧标题</title><meta name=\"robots\" content=\"index\"/>"
-                + "<meta name=\"googlebot\" content=\"index\"/></head><body><main>"
-                + "<noscript id=\"public-copy\"></noscript><script>start()</script></main></body></html>";
-        Files.createDirectories(dist.resolve("list/detail"));
-        Files.write(dist.resolve("list/detail/index.html"), template.getBytes(StandardCharsets.UTF_8));
-        Files.write(dist.resolve("index.html"), template.getBytes(StandardCharsets.UTF_8));
+    @Test void fragmentsRequireNoFrontendFilesAndDoNotCountViews() throws Exception {
         SeoPublication visible = mock(SeoPublication.class);
         ContentItemService items = mock(ContentItemService.class);
         PublicPageRenderer renderer = new PublicPageRenderer(visible, base, site, items, new ObjectMapper());
-        ReflectionTestUtils.setField(renderer, "dist", dist.toString());
         SeoConfig page = new SeoConfig();
         page.setTitle("产品 \"A\" & B");
         page.setPageType("products");
@@ -102,31 +90,34 @@ class PublicSeoTest {
         when(items.getById(42L)).thenReturn(item);
         SeoConfig home = publication.catalog().get("page:home");
         when(visible.visible(false)).thenReturn(Arrays.asList(home, page));
-        String html = renderer.render("/list/detail/", "products", "demo");
+        String html = renderer.render("head", "detail", "products", "demo");
         assertTrue(html.contains("产品 &quot;A&quot; &amp; B"));
-        assertFalse(html.contains("旧标题"));
+        assertFalse(html.contains("<article>"));
         assertFalse(html.contains("googlebot"));
         assertTrue(html.contains("noindex,follow"));
         assertTrue(html.contains("moduleKey=products&amp;slug=demo"));
         assertTrue(html.contains("自定义卡片"));
         assertTrue(html.contains("https://site.test/api/uploads/image/demo.png"));
-        assertTrue(html.contains("已发布 GEO 概述"));
-        assertTrue(html.contains("正文&lt;/noscript&gt;"));
-        assertFalse(html.contains("<script>bad"));
-        assertTrue(html.contains("<script>start()"));
-        assertFalse(renderer.render("/list/detail", "products", "other").contains("正文"));
-        assertTrue(renderer.render("/", null, null).contains("测试品牌"));
+        String body = renderer.render("body", "detail", "products", "demo");
+        assertTrue(body.contains("已发布 GEO 概述"));
+        assertTrue(body.contains("正文&lt;/noscript&gt;"));
+        assertFalse(body.contains("<script>bad"));
+        assertFalse(body.contains("<title>"));
+        assertEquals("", renderer.render("body", "detail", "products", "other"));
+        assertTrue(renderer.render("head", "home", null, null).contains("测试品牌"));
         com.sinounion.controller.SeoController controller =
                 new com.sinounion.controller.SeoController(visible, null, renderer);
         org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build()
-                .perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/seo/html/")
+                .perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/seo/fragments/head/home")
                         .contextPath("/api"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
                         .string(org.hamcrest.Matchers.containsString("测试品牌")));
-        assertNull(renderer.render("/../admin", null, null));
+        assertNull(renderer.render("head", "../admin", null, null));
+        assertNull(renderer.render("head", "detail", "products", null));
+        assertNull(renderer.render("script", "home", null, null));
         item.setStatus(0);
-        assertFalse(renderer.render("/list/detail", "products", "demo").contains("正文"));
+        assertEquals("", renderer.render("body", "detail", "products", "demo"));
         verify(items, never()).incrementView(anyLong());
     }
 }

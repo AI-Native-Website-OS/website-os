@@ -5,8 +5,7 @@ import com.sinounion.entity.SeoConfig;
 import com.sinounion.service.PublicPageRenderer;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
-import javax.servlet.http.HttpServletRequest;
-import java.io.IOException;
+import org.springframework.web.bind.annotation.PathVariable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -26,19 +25,16 @@ public class SeoController {
     private final com.sinounion.service.GeoDocuments geo;
     private final PublicPageRenderer renderer;
 
-    @GetMapping(value = "/html/**", produces = "text/html;charset=UTF-8")
-    public ResponseEntity<String> html(HttpServletRequest request,
+    @GetMapping(value = "/fragments/{part}/{route}", produces = "text/html;charset=UTF-8")
+    public ResponseEntity<String> fragment(@PathVariable String part, @PathVariable String route,
             @RequestParam(required = false) String moduleKey, @RequestParam(required = false) String slug) {
-        String path = request.getRequestURI().substring(request.getContextPath().length() + "/seo/html".length());
-        try {
-            String body = renderer.render(path, moduleKey, slug);
-            if (body == null) return ResponseEntity.notFound().build();
-            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .header("X-Content-Type-Options", "nosniff").body(body);
-        } catch (IOException missingTemplate) {
-            // Let the gateway fall back to serving its own matching static file.
-            return ResponseEntity.status(503).build();
-        }
+        String body = renderer.render(part, route, moduleKey, slug);
+        if (body == null) return ResponseEntity.notFound().build();
+        if (body.isEmpty()) return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                .body(body);
     }
 
     @GetMapping("/documents/{name:.+}")

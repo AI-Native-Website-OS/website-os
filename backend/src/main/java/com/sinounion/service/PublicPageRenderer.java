@@ -4,22 +4,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sinounion.entity.ContentItem;
 import com.sinounion.entity.SeoConfig;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriUtils;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
 import static com.sinounion.service.SeoText.clean;
 import static com.sinounion.service.SeoText.first;
 
-/** Add public, request-specific metadata to the exported Next.js shell, without executing CMS HTML. */
+/** Escaped, public SSI fragments. The static Next.js export belongs to the frontend server. */
 @Service
 @RequiredArgsConstructor
 public class PublicPageRenderer {
@@ -29,24 +24,14 @@ public class PublicPageRenderer {
     private final ContentItemService content;
     private final ObjectMapper mapper;
 
-    @Value("${app.frontend-dist-dir:../frontend/dist}")
-    private String dist;
-
-    public String render(String path, String module, String slug) throws IOException {
-        String route = path.replaceFirst("/$", "");
-        if (!route.matches("|/about|/faqs|/list/category|/list/detail|/list/category/detail")) return null;
-        String shell = new String(Files.readAllBytes(Paths.get(dist, route.replaceFirst("^/", ""),
-                "index.html")), StandardCharsets.UTF_8);
+    public String render(String part, String route, String module, String slug) {
+        boolean head = "head".equals(part);
+        if (!head && !"body".equals(part)) return null;
         String base = site.currentBaseUrl();
-        if (base.isEmpty()) return shell;
-        String url = base + (route.isEmpty() ? "/" : route);
-        if (route.startsWith("/list/")) {
-            if (module == null || module.isEmpty()) return shell;
-            if (route.endsWith("/detail")) {
-                if (slug == null || slug.isEmpty()) return shell;
-                url = base + "/list/detail?moduleKey=" + UriUtils.encode(module, "UTF-8") + "&slug=" + UriUtils.encode(slug, "UTF-8");
-            } else url += "?moduleKey=" + UriUtils.encode(module, "UTF-8");
-        }
+        if (base.isEmpty()) return "";
+        String url = canonical(base, route, module, slug);
+        if (url == null) return null;
+        String missing = head ? meta("robots", "noindex,follow") : "";
         List<SeoConfig> pages = publication.visible(false);
         for (SeoConfig page : pages) {
             if (!url.equals(page.getCanonicalUrl())) continue;
@@ -54,15 +39,30 @@ public class PublicPageRenderer {
             if (page.getPageId() != null) {
                 item = content.getById(page.getPageId());
                 if (item == null || !Integer.valueOf(1).equals(item.getStatus()) ||
-                        !item.getModuleKey().equals(module) || !slug.equals(item.getSlug())) return shell;
+                        !item.getModuleKey().equals(module) || !item.getSlug().equals(slug)) return missing;
             }
-            return decorate(shell, page, item, base, pages);
+            return fragment(head, page, item, base, pages);
         }
-        // Never index a generic loading shell as a published page.
-        return insert(shell, "<meta data-public-seo name=\"robots\" content=\"noindex,follow\"/>", "");
+        return missing;
     }
 
-    private String decorate(String shell, SeoConfig page, ContentItem item, String base, List<SeoConfig> pages) {
+    private static String canonical(String base, String route, String module, String slug) {
+        switch (route) {
+            case "home": return base + "/";
+            case "about": return base + "/about";
+            case "faqs": return base + "/faqs";
+            case "category":
+            case "detail":
+                if (module == null || module.isEmpty()) return null;
+                String key = UriUtils.encode(module, "UTF-8");
+                if ("category".equals(route)) return base + "/list/category?moduleKey=" + key;
+                if (slug == null || slug.isEmpty()) return null;
+                return base + "/list/detail?moduleKey=" + key + "&slug=" + UriUtils.encode(slug, "UTF-8");
+            default: return null;
+        }
+    }
+
+    private String fragment(boolean head, SeoConfig page, ContentItem item, String base, List<SeoConfig> pages) {
         Map<String,Object> config = brand.getPublicConfig();
         String name = first((String)config.get("siteName"), (String)config.get("siteFullName"));
         String title = clean(first(page.getTitle(), name));
@@ -78,11 +78,12 @@ public class PublicPageRenderer {
             description = title + topics;
         }
         description = first(description, title);
+        if (!head) return article(page, item, pages, title, description);
         String full = branded(title, name);
         String image = imageUrl(base, first(page.getOgImage(), item == null ? "" : item.getCoverImage(),
                 (String)config.get("logo"), "/logo.png"));
         String url = page.getCanonicalUrl();
-        String head = "<title>" + escape(full) + "</title>"
+        return "<title>" + escape(full) + "</title>"
                 + "<link data-public-seo rel=\"canonical\" href=\"" + escape(url) + "\"/>"
                 + meta("robots", first(page.getRobots(), "index,follow"))
                 + meta("description", description)
@@ -93,6 +94,9 @@ public class PublicPageRenderer {
                 + meta("og:url", url) + meta("og:image", image) + meta("og:site_name", name)
                 + meta("twitter:card", "summary_large_image") + meta("twitter:title", full)
                 + meta("twitter:description", description) + meta("twitter:image", image);
+    }
+
+    private String article(SeoConfig page, ContentItem item, List<SeoConfig> pages, String title, String description) {
         StringBuilder body = new StringBuilder("<article><h1>").append(escape(title)).append("</h1>");
         body.append("<p>").append(escape(description)).append("</p>");
         String summary = clean(page.getGeoSummary());
@@ -102,14 +106,14 @@ public class PublicPageRenderer {
             if (!text.isEmpty() && !text.equals(description)) body.append("<p>").append(escape(text)).append("</p>");
         } else {
             for (SeoConfig link : pages) {
-                if (!indexable(link) || url.equals(link.getCanonicalUrl())) continue;
+                if (!indexable(link) || page.getCanonicalUrl().equals(link.getCanonicalUrl())) continue;
                 boolean include = "home".equals(page.getPageType()) ? link.getPageId() == null :
                         link.getPageId() != null && link.getPageType().equals(page.getPageType());
                 if (include) body.append("<p><a href=\"").append(escape(link.getCanonicalUrl()))
                         .append("\">").append(escape(clean(link.getTitle()))).append("</a></p>");
             }
         }
-        return insert(shell, head, body.append("</article>").toString());
+        return body.append("</article>").toString();
     }
 
     private static boolean indexable(SeoConfig page) {
@@ -137,12 +141,4 @@ public class PublicPageRenderer {
         return HtmlUtils.htmlEscape(text, "UTF-8");
     }
 
-    private static String insert(String shell, String head, String body) {
-        int end = shell.indexOf("</head>");
-        if (end < 0) return shell;
-        String prefix = shell.substring(0,end)
-                .replaceAll("(?is)<title>.*?</title>|<meta name=\"(description|keywords|robots|googlebot)\"[^>]*>", "");
-        return prefix + head + shell.substring(end).replace("<noscript id=\"public-copy\"></noscript>",
-                "<noscript id=\"public-copy\">" + body + "</noscript>");
-    }
 }
