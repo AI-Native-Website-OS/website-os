@@ -68,9 +68,7 @@ services:
         condition: service_healthy
     environment:
       TZ: Asia/Shanghai
-      APP_FRONTEND_DIST_DIR: /app/seo-templates
     volumes:
-      - seo-templates:/app/seo-templates:ro
       - uploads:/app/uploads
       - memories:/app/AI_consultant/memories
       - ./.env:/app/.env
@@ -116,8 +114,6 @@ services:
         CN_MIRROR: ${CN_MIRROR:-false}
     container_name: sino-website-frontend
     restart: unless-stopped
-    volumes:
-      - seo-templates:/app/seo-templates
     environment:
       TZ: Asia/Shanghai
     ports:
@@ -130,7 +126,6 @@ services:
     networks: [sino-website]
 
 volumes:
-  seo-templates:
   postgres-data:
   redis-data:
   memories:

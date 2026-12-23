@@ -21,7 +21,5 @@ FROM nginx:1.27-alpine AS runtime
 COPY docker/nginx.conf.d /etc/nginx/conf.d/default.conf
 COPY docker/geo-routes.conf /etc/nginx/geo-routes.conf
 COPY docker/seo-pages.conf /etc/nginx/seo-pages.conf
-COPY docker/seo-templates.sh /docker-entrypoint.d/40-seo-templates.sh
-RUN sed -i 's/\r$//' /docker-entrypoint.d/40-seo-templates.sh && chmod +x /docker-entrypoint.d/40-seo-templates.sh
 COPY --from=build /export /usr/share/nginx/html
 EXPOSE 80

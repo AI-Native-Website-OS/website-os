@@ -1,6 +1,11 @@
+upstream website_api {
+    server sino-website-backend:8080;
+}
+
 server {
     listen 80;
     server_name localhost;
+    root /usr/share/nginx/html;
 
     # 上传文件大小上限（与后端 multipart 限制保持一致）
     client_max_body_size 20m;
@@ -8,7 +13,7 @@ server {
     include /etc/nginx/geo-routes.conf;
     include /etc/nginx/seo-pages.conf;
     location /api {
-        proxy_pass http://sino-website-backend:8080;
+        proxy_pass http://website_api;
         proxy_http_version 1.1;
         proxy_set_header Connection '';
         proxy_set_header Host $host;
@@ -44,7 +49,6 @@ server {
     }
 
     location / {
-        root /usr/share/nginx/html;
         index index.html;
     }
 }
