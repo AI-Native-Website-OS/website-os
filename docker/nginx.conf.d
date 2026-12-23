@@ -5,8 +5,8 @@ server {
     # 上传文件大小上限（与后端 multipart 限制保持一致）
     client_max_body_size 20m;
 
-    location ~ ^/(llms\.txt|llms-full\.txt|robots\.txt|sitemap\.xml)$ { rewrite ^/(.*)$ /api/seo/documents/$1 last; }
-    location ~ ^/ai-facts/?$ { rewrite ^ /api/ai-facts/page last; }
+    include /etc/nginx/geo-routes.conf;
+    include /etc/nginx/seo-pages.conf;
     location /api {
         proxy_pass http://sino-website-backend:8080;
         proxy_http_version 1.1;

@@ -225,6 +225,9 @@ function ConfigField({ field, getDisplayValue, isChanged, valueMap, showKey, onC
               <p className="text-xs text-gray-400 mb-2.5">{t(field.descriptionKey)}</p>
             )}
             <FieldControl field={field} val={val} inputValue={inputValue} inputPlaceholder={inputPlaceholder} showKey={showKey} onChange={onChange} onToggleShow={onToggleShow} t={t} />
+            {field.key.endsWith('_BASE_URL') && /^http:\/\//i.test(val.trim()) && (
+              <p role="alert" className="mt-2 text-sm text-amber-800">{t('admin.ui.modelConfig.httpWarning')}</p>
+            )}
           </div>
           {changed && (
             <button onClick={() => onRevert(field.key)}

@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
-import { t } from '@/i18n/translate';
 
 export interface SiteOpenLink {
   label: string;
@@ -38,14 +37,14 @@ export interface SiteConfig {
 
 function defaultSiteConfig(): SiteConfig {
   return {
-    siteName: t('libUi.site.siteName'),
-    siteFullName: t('libUi.site.siteFullName'),
+    siteName: '',
+    siteFullName: '',
     siteDescription: '',
-    copyright: t('libUi.site.copyright'),
-    companyName: t('libUi.site.companyName'),
-    contactPhone: '010-00000000',
+    copyright: '',
+    companyName: '',
+    contactPhone: '',
     contactEmail: '',
-    icpNumber: t('libUi.site.icpNumber'),
+    icpNumber: '',
     icpUrl: 'https://beian.miit.gov.cn/#/Integrated/recordQuery',
     url: '',
     logo: '/logo.png',

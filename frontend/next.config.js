@@ -43,6 +43,10 @@ if (process.env.NODE_ENV === 'development') {
   const backendUrl = serviceUrl('BACKEND_SERVER_URL', 'BACKEND_HOST', 'BACKEND_PORT', '8080');
   const pythonUrl = serviceUrl('PYTHON_SERVICE_URL', 'PYTHON_HOST', 'PYTHON_PORT', '8000');
   nextConfig.rewrites = async () => [
+    ...['robots.txt', 'llms.txt', 'llms-full.txt', 'sitemap.xml'].map(name => ({
+      source: '/' + name, destination: backendUrl + '/api/seo/documents/' + name,
+    })),
+    { source: '/ai-facts', destination: backendUrl + '/api/ai-facts/page' },
     { source: '/api/:path*', destination: `${backendUrl}/api/:path*` },
     { source: '/ai/:path*', destination: `${pythonUrl}/ai/:path*` },
   ];

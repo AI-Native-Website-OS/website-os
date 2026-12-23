@@ -106,7 +106,11 @@ def _generate(question, references, client, prompt, language):
                    "不要生成链接，来源由网站提供。"
                    + (" Answer in English." if language == "en" else " 请用中文回答。"))
     data = json.dumps({"question": question, "references": references}, ensure_ascii=False)
-    result = client.chat(instruction, [], data)
+    # Use the same model control as streaming chats. Public responses only return the answer.
+    options = {} if getattr(client.config, "llm_enable_thinking", True) else {
+        "chat_template_kwargs": {"enable_thinking": False}
+    }
+    result = client.chat(instruction, [], data, **options)
     answer = (result.get("content") or "").strip()
     if not answer:
         raise ChatError("empty")

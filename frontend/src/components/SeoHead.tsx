@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import Head from 'next/head';
 import api from '@/lib/api';
 import type { SeoConfig } from '@/types';
 import { getSiteConfig } from '@/hooks/useSiteConfig';
-import { SeoProps, SiteIdentity, EMPTY_SITE_IDENTITY, toSiteIdentity, defaultOgImage, getCanonicalUrl, BreadcrumbItem, generateBreadcrumbSchema, safeJsonLd } from '@/lib/seo';
+import { SeoProps, SiteIdentity, EMPTY_SITE_IDENTITY, toSiteIdentity, publicImage, getCanonicalUrl, BreadcrumbItem, generateBreadcrumbSchema, safeJsonLd } from '@/lib/seo';
 
 interface SeoHeadProps extends SeoProps {
   path: string;
@@ -11,12 +10,6 @@ interface SeoHeadProps extends SeoProps {
   additionalSchemas?: object[];
   pageId?: number;
   onConfig?: (value: SeoConfig | null) => void;
-}
-
-const configCache = new Map<string, SeoConfig | null>();
-
-function cacheKey(url: string, pageId?: number): string {
-  return pageId ? `${url}#${pageId}` : url;
 }
 
 export default function SeoHead({
@@ -41,6 +34,7 @@ export default function SeoHead({
 }: SeoHeadProps) {
   const [dbConfig, setDbConfig] = useState<SeoConfig | null>(null);
   const [site, setSite] = useState<SiteIdentity>(EMPTY_SITE_IDENTITY);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,24 +47,19 @@ export default function SeoHead({
   const lookupUrl = getCanonicalUrl(path, site);
 
   useEffect(() => {
-    const key = cacheKey(lookupUrl, pageId);
-    if (!pageId && configCache.has(key)) {
-      setDbConfig(configCache.get(key) || null);
-      return;
-    }
+    if (!pageId && !site.url) return;
     let cancelled = false;
     api.get<any, any>('/seo', { params: { url: lookupUrl, pageId } })
       .then((res) => {
         const cfg = res?.data ?? null;
         const value = cfg || null;
         if (!cancelled) { setDbConfig(value); onConfig?.(value); }
-        if (!pageId) configCache.set(key, value);
       })
       .catch(() => {
         if (!cancelled) { setDbConfig(null); onConfig?.(null); }
       });
     return () => { cancelled = true; };
-  }, [lookupUrl, pageId, onConfig]);
+  }, [lookupUrl, pageId, onConfig, site.url]);
 
   const effectiveTitle = dbConfig?.title || title;
   const effectiveDescription = dbConfig?.description || description;
@@ -88,9 +77,9 @@ export default function SeoHead({
   const ogTitle = (site.name && !effectiveOgTitle.includes(site.name))
     ? `${effectiveOgTitle} - ${site.name}`
     : effectiveOgTitle;
-  const desc = effectiveDescription || site.description || '';
+  const desc = effectiveDescription || dbConfig?.geoSummary || site.description || effectiveTitle;
   const canonicalUrl = effectiveCanonical || getCanonicalUrl(path, site);
-  const image = effectiveOgImage || defaultOgImage(site);
+  const image = publicImage(site, effectiveOgImage);
   const robots = effectiveRobots || `${noindex ? 'noindex' : 'index'},${nofollow ? 'nofollow' : 'follow'}`;
 
   const schemas: object[] = [...additionalSchemas];
@@ -99,21 +88,26 @@ export default function SeoHead({
   }
 
   useEffect(() => {
+    // React 19 hoists metadata in App Router. Hand over the initial server tags once.
+    document.head.querySelectorAll('[data-public-seo]').forEach(node => node.remove());
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
     document.title = fullTitle;
   }, [fullTitle]);
 
   return (
     <>
-      <Head>
-        <title>{fullTitle}</title>
+      {ready && <>
         <meta name="description" content={desc} />
-        {effectiveKeywords && <meta name="keywords" content={effectiveKeywords} />}
+        <meta name="keywords" content={effectiveKeywords || effectiveTitle} />
         <link rel="canonical" href={canonicalUrl} />
         <meta name="robots" content={robots} />
 
         <meta property="og:type" content={effectiveOgType} />
         <meta property="og:title" content={ogTitle} />
-        <meta property="og:description" content={effectiveOgDescription} />
+        <meta property="og:description" content={effectiveOgDescription || desc} />
         <meta property="og:url" content={canonicalUrl} />
         <meta property="og:image" content={image} />
         {site.name && <meta property="og:site_name" content={site.name} />}
@@ -130,7 +124,7 @@ export default function SeoHead({
         <meta name="twitter:title" content={fullTitle} />
         <meta name="twitter:description" content={desc} />
         <meta name="twitter:image" content={image} />
-      </Head>
+      </>}
 
       {schemas.map((schema, index) => (
         <script

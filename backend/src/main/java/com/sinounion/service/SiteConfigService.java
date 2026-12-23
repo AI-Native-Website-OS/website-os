@@ -65,9 +65,7 @@ public class SiteConfigService {
             Object value = config.get(key);
             return fallback.getClass().isInstance(value) ? value : fallback;
         });
-        if ("demo@example.com".equals(visible.get("contactEmail"))) {
-            visible.put("contactEmail", "");
-        }
+        visible.replaceAll((key, value) -> value instanceof String ? publicValue((String)value) : value);
         Object links = config.get("openLinks");
         if (links instanceof java.util.List) {
             java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
@@ -107,12 +105,20 @@ public class SiteConfigService {
     }
 
     /** SEO/GEO 面向的站点身份：仅取 DB 已配置值，未配置返回空，不注入占位文案。 */
+    private static String publicValue(String value) {
+        String text = value.trim();
+        if ("示例科技".equals(text) || "示例科技有限公司".equals(text)
+                || "示例科技有限公司 版权所有".equals(text) || "ICP备案号待配置".equals(text)
+                || "010-00000000".equals(text) || "demo@example.com".equalsIgnoreCase(text)) return "";
+        return text;
+    }
+
     public String getSiteName() {
-        return getDbString("siteName");
+        return publicValue(getDbString("siteName"));
     }
 
     public String getFullName() {
-        return getDbString("siteFullName");
+        return publicValue(getDbString("siteFullName"));
     }
 
     public String getSiteDescription() {
@@ -132,13 +138,25 @@ public class SiteConfigService {
         return getString("companyName", "");
     }
 
-    public String getContactPhone() {
-        return getString("contactPhone", "");
-    }
-
-    public String getContactEmail() {
-        String email = getDbString("contactEmail");
-        return "demo@example.com".equalsIgnoreCase(email) ? "" : email;
+    /** Only use explicitly public contact fields, never account or lead data. */
+    public Map<String,String> publicContacts() {
+        Map<String,String> contacts = new LinkedHashMap<>();
+        String phone = publicValue(getDbString("contactPhone"));
+        String email = publicValue(getDbString("contactEmail"));
+        SystemConfig footer = systemConfigMapper.findByKey("home_footer");
+        if (footer != null && footer.getConfigValue() != null) {
+            try {
+                for (com.fasterxml.jackson.databind.JsonNode row : objectMapper.readTree(footer.getConfigValue()).path("extra")) {
+                    String label = row.path("label").asText("").trim();
+                    String value = publicValue(row.path("value").asText(""));
+                    if (phone.isEmpty() && label.matches("电话|联系电话|服务热线|客服热线|咨询热线")) phone = value;
+                    if (email.isEmpty() && label.matches("邮箱|联系邮箱|电子邮箱|电子邮件")) email = value;
+                }
+            } catch (java.io.IOException ignored) { /* malformed optional footer */ }
+        }
+        if (phone.matches("[+0-9()（） -]{5,40}")) contacts.put("电话", phone);
+        if (email.matches("[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+")) contacts.put("邮箱", email);
+        return contacts;
     }
 
     private String getString(String key, String fallback) {

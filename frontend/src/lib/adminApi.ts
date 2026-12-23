@@ -181,25 +181,6 @@ export const adminApi = {
       api.delete<unknown, ApiResponse<void>>(`/admin/system-configs/${id}`),
   },
 
-  seoFiles: {
-    getLlmsTxt: () =>
-      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-txt'),
-    saveLlmsTxt: (content: string) =>
-      api.post<unknown, ApiResponse<void>>('/admin/system/files/llms-txt', { content }),
-    getLlmsFullTxt: () =>
-      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/llms-full-txt'),
-    saveLlmsFullTxt: (content: string) =>
-      api.post<unknown, ApiResponse<void>>('/admin/system/files/llms-full-txt', { content }),
-    getRobotsTxt: () =>
-      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/robots-txt'),
-    saveRobotsTxt: (content: string) =>
-      api.post<unknown, ApiResponse<void>>('/admin/system/files/robots-txt', { content }),
-    getSitemapXml: () =>
-      api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/files/sitemap-xml'),
-    saveSitemapXml: (content: string) =>
-      api.post<unknown, ApiResponse<void>>('/admin/system/files/sitemap-xml', { content }),
-  },
-
   configFile: {
     get: () =>
       api.get<unknown, ApiResponse<{ content: string; path: string }>>('/admin/system/config-file'),

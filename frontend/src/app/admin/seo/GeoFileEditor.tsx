@@ -25,9 +25,38 @@ export default function GeoFileEditor({ files, canPublish, busy, onPublished }: 
   const { confirm, ConfirmDialog } = useConfirm();
   const [changes, setChanges] = useState<GeoChanges>({});
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState('');
   const changed = documents.filter(([key]) => changes[key]);
-  const locked = saving || busy;
+  const locked = saving || busy || checking;
+
+  async function verify(snapshot: GeoFiles) {
+    setChecking(true);
+    setNotice('');
+    const failed: string[] = [];
+    try {
+      for (const [key, name] of documents) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+          const response = await fetch('/' + name, {
+            cache: 'no-store', credentials: 'omit', signal: controller.signal,
+          });
+          const type = response.headers.get('content-type') || '';
+          const validType = name.endsWith('.xml') ? /^(application|text)\/xml\b/i : /^text\/plain\b/i;
+          if (!response.ok || !validType.test(type) ||
+              (await response.text()).replace(/\r\n/g, '\n') !== snapshot[key].replace(/\r\n/g, '\n')) failed.push(name);
+        } catch {
+          failed.push(name);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      setNotice(failed.length ? t('admin.ui.seo.geoMismatch') + ' ' + failed.join(', ') : t('admin.ui.seo.geoVerified'));
+    } finally {
+      setChecking(false);
+    }
+  }
 
   function change(key: GeoFileKey, value: string | null) {
     const next = { ...changes };
@@ -58,7 +87,7 @@ export default function GeoFileEditor({ files, canPublish, busy, onPublished }: 
       }
       onPublished(result.data);
       setChanges({});
-      setNotice(t('admin.ui.seo.geoSaveSuccess'));
+      await verify(result.data);
     } catch {
       setNotice(t('revisions.retryAction'));
     } finally {
@@ -72,6 +101,8 @@ export default function GeoFileEditor({ files, canPublish, busy, onPublished }: 
         <h2 className="font-semibold text-lg">{t('revisions.files')}</h2>
         {canPublish && <p className="mt-1 text-sm text-gray-600">{t('admin.ui.seo.geoFilesHint')}</p>}
       </div>
+      <button type="button" disabled={locked} className="rounded-lg border px-4 py-2 disabled:opacity-50"
+        onClick={() => verify(files)}>{t(checking ? 'admin.ui.seo.geoChecking' : 'admin.ui.seo.geoVerify')}</button>
       {canPublish && <button type="button" disabled={!changed.length || locked} onClick={save}
         className="inline-flex items-center gap-2 rounded-lg bg-black px-4 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50">
         <Save className="size-4" />{t('admin.ui.seo.geoSave')}

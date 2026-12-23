@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { getSiteConfig } from '@/hooks/useSiteConfig';
-import { safeJsonLd, toSiteIdentity } from '@/lib/seo';
+import { defaultOgImage, safeJsonLd, toSiteIdentity } from '@/lib/seo';
 
 /**
  * 站点 Organization / WebSite 结构化数据：运行时从站点配置读取，
@@ -29,7 +29,7 @@ export default function SiteJsonLd() {
         };
         if (name) org.name = name;
         if (url) org.url = url;
-        if (identity.logo) org.logo = { '@type': 'ImageObject', url: identity.logo };
+        if (identity.logo) org.logo = { '@type': 'ImageObject', url: defaultOgImage(identity) };
         if (description) org.description = description;
         const contactPoint: Record<string, unknown> = { '@type': 'ContactPoint' };
         if (cfg.contactPhone) contactPoint.telephone = cfg.contactPhone;

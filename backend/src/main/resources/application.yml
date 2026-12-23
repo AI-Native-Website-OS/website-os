@@ -89,9 +89,8 @@ ai:
     url: ${PYTHON_SERVICE_URL:http://${PYTHON_HOST:localhost}:${PYTHON_PORT:8000}}
     memories-dir: ../AI_consultant/memories
 
-# SEO文件路径（相对于工作目录或绝对路径）
+# 仅供公开页面首屏渲染读取，GEO 文件实时从数据库生成
 app:
-  frontend-public-dir: ../frontend/public
   frontend-dist-dir: ../frontend/dist
   # 在线编辑配置文件路径（固定为空，由 AdminConfigFileController 按环境探测兜底）
   config-file-path:

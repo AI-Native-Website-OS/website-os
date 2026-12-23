@@ -511,7 +511,7 @@ def get_config(request: Request, response: Response):
         llm_seed=c.llm_seed,
         llm_thinking_auto_collapse=c.llm_thinking_auto_collapse,
         llm_enable_thinking=c.llm_enable_thinking,
-        llm_thinking_enabled=c.llm_thinking_enabled,
+        llm_thinking_enabled=c.llm_enable_thinking and c.llm_thinking_enabled,
         embedding_provider=c.embedding_provider,
         embedding_base_url=c.embedding_base_url,
         embedding_model=c.embedding_model,
@@ -1195,8 +1195,11 @@ class _RagConfigUpdateRequest(BaseModel):
 @router.get("/rag-config", response_model=_RagConfigOut)
 def get_rag_config():
     eng = get_engine()
+    # Old settings can refer to removed libraries. Don't send invalid IDs back on the next edit.
+    valid = {kb["id"] for kb in eng.ke.list_kbs()}
+    selected = [kid for kid in dict.fromkeys(eng.rag_kb_ids) if kid in valid]
     return _RagConfigOut(
-        enabled=eng.rag_enabled, kb_ids=eng.rag_kb_ids,
+        enabled=eng.rag_enabled, kb_ids=selected,
         top_k=eng.rag_top_k, threshold=eng.rag_threshold,
         max_threshold=eng.rag_max_threshold,
         reranker_enabled=eng.rag_reranker_enabled,
@@ -1211,6 +1214,7 @@ def update_rag_config(req: _RagConfigUpdateRequest):
         valid = {kb["id"] for kb in eng.ke.list_kbs()}
         if not set(changes["rag_kb_ids"]).issubset(valid):
             raise HTTPException(400, "Unknown site library")
+        changes["rag_kb_ids"] = list(dict.fromkeys(changes["rag_kb_ids"]))
     try:
         save_rag_config_to_db({DB_RAG_KEY_MAP[field]:value for field,value in changes.items()})
     except Exception:

@@ -43,16 +43,16 @@ public class SeoPublication {
     public Map<String,SeoConfig> catalog() {
         String base = site.currentBaseUrl();
         Map<String,SeoConfig> pages = new LinkedHashMap<>();
+        // The public root exists even on sites without a home navigation module.
+        String name = brand.getFullName();
+        if (name.isEmpty()) name = brand.getSiteName();
+        add(pages,"home",null,base+"/",name.isEmpty() ? "首页" : name,brand.getSiteDescription());
         add(pages,"faq",null,base+"/faqs","常见问题",null);
         add(pages,"ai-facts",null,base+"/api/ai-facts/page","AI Facts",null);
         jdbc.query("SELECT module_key,coalesce(nullif(module_title,''),module_name),module_description "
                 + "FROM core_modules WHERE status=1 AND deleted=0 ORDER BY sort_order,id", rs -> {
             String type=rs.getString(1);
-            if ("home".equals(type)) {
-                String title=brand.getFullName();
-                if (title.isEmpty()) title=brand.getSiteName();
-                add(pages,type,null,base+"/",title.isEmpty() ? rs.getString(2) : title,brand.getSiteDescription());
-            } else {
+            if (!"home".equals(type)) {
                 add(pages,type,null,base+("about".equals(type) ? "/about" : "/list/category?moduleKey="+param(type)),
                         rs.getString(2),rs.getString(3));
             }
@@ -81,14 +81,18 @@ public class SeoPublication {
         Map<String,SeoConfig> pages=catalog();
         List<SeoConfig> result=new ArrayList<>();
         for (SeoConfig c : configs.selectList(new LambdaQueryWrapper<SeoConfig>()
-                .eq(SeoConfig::getEnabled,1).orderByDesc(SeoConfig::getUpdatedAt,SeoConfig::getId))) {
+                .orderByDesc(SeoConfig::getUpdatedAt,SeoConfig::getId))) {
             SeoConfig page=pages.get(key(c));
             if (page==null || !page.getPageType().equals(c.getPageType())) continue;
             pages.remove(key(c));
+            if (!Integer.valueOf(1).equals(c.getEnabled())) continue;
             if (indexedOnly && c.getRobots()!=null && c.getRobots().toLowerCase(Locale.ROOT).contains("noindex")) continue;
             c.setCanonicalUrl(page.getCanonicalUrl());
             result.add(c);
         }
+        // Only synthesize a missing homepage. Disabled and noindex rows already consumed the key.
+        SeoConfig home=pages.get("page:home");
+        if (home!=null && !"/".equals(home.getCanonicalUrl())) result.add(0,home);
         return result;
     }
 

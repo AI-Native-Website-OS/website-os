@@ -138,12 +138,6 @@ export function ModuleDetailView({ moduleKey, slug, categorySlug }: { moduleKey:
     return () => controller.abort();
   }, [moduleKey, slug, t, attempt]);
 
-  useEffect(() => {
-    if (item) {
-      document.title = site.name ? `${item.title} - ${site.name}` : item.title;
-    }
-  }, [item, site.name]);
-
   const requireAuth = (action: () => void) => {
     if (!user) {
       setShowLoginPrompt(true);
