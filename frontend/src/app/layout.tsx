@@ -77,7 +77,10 @@ export default function RootLayout({
             <SiteFavicon />
             <SiteTitle />
             <ThemeProvider>
-              <main>{children}</main>
+              <main>
+                <noscript id="public-copy" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: '' }} />
+                {children}
+              </main>
             </ThemeProvider>
           </AuthProvider>
         </I18nProvider>

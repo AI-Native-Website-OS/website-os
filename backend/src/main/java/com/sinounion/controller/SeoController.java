@@ -2,6 +2,10 @@ package com.sinounion.controller;
 
 import com.sinounion.common.Result;
 import com.sinounion.entity.SeoConfig;
+import com.sinounion.service.PublicPageRenderer;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +23,19 @@ public class SeoController {
     private final com.sinounion.service.SeoPublication publication;
 
     private final com.sinounion.service.GeoDocuments geo;
+    private final PublicPageRenderer renderer;
+
+    @GetMapping(value = "/fragments/{part}/{route}", produces = "text/html;charset=UTF-8")
+    public ResponseEntity<String> fragment(@PathVariable String part, @PathVariable String route,
+            @RequestParam(required = false) String moduleKey, @RequestParam(required = false) String slug) {
+        String body = renderer.render(part, route, moduleKey, slug);
+        if (body == null) return ResponseEntity.notFound().build();
+        if (body.isEmpty()) return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                .body(body);
+    }
 
     @GetMapping("/documents/{name:.+}")
     public org.springframework.http.ResponseEntity<String> document(@org.springframework.web.bind.annotation.PathVariable String name) {

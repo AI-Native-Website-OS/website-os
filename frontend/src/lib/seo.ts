@@ -1,4 +1,5 @@
 import { t } from '@/i18n/translate';
+import { imagePath } from './imagePath';
 
 /**
  * 站点身份（名称/域名/描述）运行时从后端站点配置（system_configs.site_brand）获取，
@@ -48,7 +49,12 @@ export function toSiteIdentity(cfg?: {
 }
 
 export function defaultOgImage(site: SiteIdentity = EMPTY_SITE_IDENTITY): string {
-  return site.url ? `${site.url}/og-image.png` : (site.logo || '/logo.png');
+  return publicImage(site);
+}
+
+export function publicImage(site: SiteIdentity, value?: string): string {
+  const path = imagePath(value || site.logo, '/api') || '/logo.png';
+  return path.startsWith('/') ? site.url + path : path;
 }
 
 export interface SeoProps {

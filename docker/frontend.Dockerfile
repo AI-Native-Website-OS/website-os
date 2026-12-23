@@ -1,6 +1,6 @@
 # 前端镜像（Next.js 静态导出 + Nginx 反向代理）
 # 构建阶段：编译并静态导出
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 ARG CN_MIRROR=false
 WORKDIR /app
 # 国内构建时切换 npm 镜像源（npmmirror），加速依赖下载；国外 CI 默认 false 用官方源
@@ -19,5 +19,7 @@ RUN npm run build && \
 # 运行阶段：Nginx 提供静态文件并代理 API
 FROM nginx:1.27-alpine AS runtime
 COPY docker/nginx.conf.d /etc/nginx/conf.d/default.conf
+COPY docker/geo-routes.conf /etc/nginx/geo-routes.conf
+COPY docker/seo-pages.conf /etc/nginx/seo-pages.conf
 COPY --from=build /export /usr/share/nginx/html
 EXPOSE 80

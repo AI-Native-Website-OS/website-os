@@ -1,5 +1,7 @@
 ## 以docker-compose形式运行服务
 
+如站点前面还有独立网关、CDN，或只部署静态 dist，请同时参照 [SEO / GEO 路由配置、验收与回退](SEO-GEO.md)。公开文件由 Java 接口实时返回。
+
 ### 第一步：修改.env文件
 
 将项目根目录下的`.env.example`复制到docker目录下

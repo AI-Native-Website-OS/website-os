@@ -847,6 +847,7 @@ export default function AdminKnowledgePage() {
     if (!(await confirm(t('admin.ui.knowledge.deleteKbConfirm').replace('{name}', kb.name)))) return;
     try {
       await aiService.knowledge.deleteKb(kb.id);
+      setRagConfig(prev => prev ? { ...prev, kb_ids: prev.kb_ids.filter(id => id !== kb.id) } : prev);
       showMsg('success', t('admin.ui.knowledge.kbDeleted'));
       if (selectedKb?.id === kb.id) {
         setView('list');

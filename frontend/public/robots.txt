@@ -1,4 +1,0 @@
-﻿# robots.txt
-# 部署后由后端 GeoSyncService 依据 SEO/GEO 配置（system_configs.seo_site_url 等）重新生成。
-User-agent: *
-Allow: /

@@ -48,7 +48,8 @@ const nextBin = require.resolve('next/dist/bin/next');
 
 function run(args) {
   const r = spawnSync(node, args, { stdio: 'inherit', env });
-  process.exit(r.status);
+  if (r.error) throw r.error;
+  if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
 function resolveNpxCli() {
@@ -65,6 +66,7 @@ function resolveNpxCli() {
 
 if (cmd === 'build') {
   run([nextBin, 'build']);
+  require('./seo-pages.cjs').writePages(path.resolve(__dirname, '../dist'));
 } else if (cmd === 'start') {
   // 生产环境用 serve 托管静态文件（output: 'export' 生成 dist/）
   run([resolveNpxCli(), 'serve', 'dist', '-c', 'serve.json', '-p', port, '--no-clipboard']);

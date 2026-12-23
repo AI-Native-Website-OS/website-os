@@ -9,14 +9,11 @@ import com.sinounion.mapper.CoreModuleMapper;
 import com.sinounion.mapper.SeoFaqMapper;
 import com.sinounion.mapper.SystemConfigMapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -64,18 +61,20 @@ public class GeoSyncService {
 
     /** 生成四份文件内容（不落盘），供后台预览。 */
     public GeoFilesContent generate() {
-        String llms = buildLlmsTxt(false);
-        String llmsFull = buildLlmsTxt(true);
+        List<SeoConfig> configs = publication.visible(true);
+        Map<String, String> moduleNames = loadModuleNames();
+        Map<String, String> contacts = siteConfigService.publicContacts();
+        String llms = buildLlmsTxt(false, configs, moduleNames, contacts);
+        String llmsFull = buildLlmsTxt(true, configs, moduleNames, contacts);
         String robots = buildRobotsTxt();
-        String sitemap = buildSitemapXml();
+        String sitemap = buildSitemapXml(configs);
         return new GeoFilesContent(llms, llmsFull, robots, sitemap);
     }
 
-    private String buildLlmsTxt(boolean includeOptional) {
-        List<SeoConfig> configs = publication.visible(true);
+    private String buildLlmsTxt(boolean includeOptional, List<SeoConfig> configs,
+                                Map<String,String> moduleNames, Map<String,String> contacts) {
         String base = seoSyncService.currentBaseUrl();
 
-        Map<String, String> moduleNames = loadModuleNames();
         // 分组顺序：品牌 → 各模块（按模块排序）→ 常见问题 → 其他
         LinkedHashMap<String, List<String>> sections = new LinkedHashMap<>();
         sections.put("品牌", new ArrayList<>());
@@ -87,18 +86,31 @@ public class GeoSyncService {
 
         List<String> optionalLines = new ArrayList<>();
         List<String> faqLines = new ArrayList<>();
+        Map<String,List<SeoFaq>> questions = new LinkedHashMap<>();
+        if (includeOptional) {
+            for (SeoFaq faq : seoFaqMapper.selectList(new LambdaQueryWrapper<SeoFaq>()
+                    .orderByAsc(SeoFaq::getSortOrder, SeoFaq::getId))) {
+                questions.computeIfAbsent(faq.getPageType() + ":" + faq.getPageId(),
+                        ignored -> new ArrayList<>()).add(faq);
+            }
+        }
 
         for (SeoConfig c : configs) {
-            String title = c.getTitle() != null ? c.getTitle().trim() : "";
+            String title = SeoText.clean(c.getTitle());
             if (title.isEmpty()) continue;
-            String desc = firstNonBlank(c.getGeoSummary(), c.getDescription());
+            String desc = SeoText.clean(firstNonBlank(c.getGeoSummary(), c.getDescription()));
             String url = pageUrl(c.getCanonicalUrl(), base);
             String line = "- [" + title + "](" + url + ")"
                     + (desc != null && !desc.isEmpty() ? ": " + desc : "");
             // 关键词（seo_configs.keywords，逗号分隔）附加在描述后，便于 LLM 判断内容主题
             String kws = c.getKeywords() != null ? c.getKeywords().trim() : "";
-            if (!kws.isEmpty()) {
-                line += "（关键词：" + kws + "）";
+            if (includeOptional) {
+                String detail = SeoText.clean(c.getDescription());
+                if (!detail.isEmpty() && !detail.equals(desc)) line += "\n  " + detail;
+                if (!kws.isEmpty()) line += "\n  关键词：" + SeoText.clean(kws);
+                if (c.getUpdatedAt() != null) line += "\n  页面元数据更新：" + c.getUpdatedAt().toLocalDate();
+            } else if (desc.codePointCount(0, desc.length()) > 100) {
+                line = "- [" + title + "](" + url + "): " + desc.substring(0, desc.offsetByCodePoints(0, 100)) + "…";
             }
 
             boolean isOptional = c.getGeoOptional() != null && c.getGeoOptional() == 1;
@@ -109,7 +121,8 @@ public class GeoSyncService {
             }
 
             // 该页面的常见问题（逐条追加到「常见问题」分组）
-            List<SeoFaq> faqs = loadFaqsOf(c);
+            if (!includeOptional) continue;
+            List<SeoFaq> faqs = questions.get(c.getPageType() + ":" + c.getPageId());
             if (faqs != null && !faqs.isEmpty()) {
                 for (SeoFaq f : faqs) {
                     if (f.getQuestion() == null || f.getQuestion().trim().isEmpty()) continue;
@@ -147,7 +160,7 @@ public class GeoSyncService {
         // ## Table of Contents 目录（Vue.js 风格）下的 ### 链接分组（文件列表：- [名称](url): 说明）
         sb.append("## Table of Contents\n\n");
         for (Map.Entry<String, List<String>> e : sections.entrySet()) {
-            if (e.getValue().isEmpty()) continue;
+            if (e.getValue().isEmpty() && !("常见问题".equals(e.getKey()) && !faqLines.isEmpty())) continue;
             sb.append("### ").append(e.getKey()).append("\n");
             for (String l : e.getValue()) sb.append(l).append("\n");
             if ("常见问题".equals(e.getKey())) {
@@ -159,6 +172,7 @@ public class GeoSyncService {
         // 联系方式（文件列表格式，同规范约定）
         sb.append("## 联系方式\n");
         sb.append("- [官网](").append(base).append(")\n");
+        contacts.forEach((label, value) -> sb.append("- ").append(label).append("：").append(value).append("\n"));
 
         // 追加段
         String append = getSystemConfig(LLMS_APPEND_KEY, "");
@@ -245,31 +259,12 @@ public class GeoSyncService {
                 : fullName.trim()) + "。具体栏目与页面详见下方目录。";
     }
 
-    /** 加载某 SEO 配置对应的 FAQ：优先按 page_type+page_id，page_type 为空时退化为按 page_id 匹配。 */
-    private List<SeoFaq> loadFaqsOf(SeoConfig c) {
-        LambdaQueryWrapper<SeoFaq> qw = new LambdaQueryWrapper<>();
-        boolean hasType = c.getPageType() != null && !c.getPageType().isEmpty();
-        boolean hasId = c.getPageId() != null;
-        if (hasType && hasId) {
-            qw.eq(SeoFaq::getPageType, c.getPageType()).eq(SeoFaq::getPageId, c.getPageId());
-        } else if (hasType) {
-            qw.eq(SeoFaq::getPageType, c.getPageType()).isNull(SeoFaq::getPageId);
-        } else if (hasId) {
-            qw.eq(SeoFaq::getPageId, c.getPageId());
-        } else {
-            return null;
-        }
-        qw.orderByAsc(SeoFaq::getSortOrder);
-        return seoFaqMapper.selectList(qw);
-    }
-
     /**
      * 依据 seo_configs（enabled=1 且非 noindex）生成 sitemap.xml：
      * 首页 1.0/daily、about 0.7/weekly、faqs 0.6/weekly、
      * 模块列表页 0.8/weekly、内容详情页 0.6/weekly；lastmod 取配置 updatedAt。
      */
-    private String buildSitemapXml() {
-        List<SeoConfig> configs = publication.visible(true);
+    private String buildSitemapXml(List<SeoConfig> configs) {
         String base = seoSyncService.currentBaseUrl();
         List<UrlEntry> entries = new ArrayList<>();
         Map<String, SeoConfig> byUrl = new LinkedHashMap<>();

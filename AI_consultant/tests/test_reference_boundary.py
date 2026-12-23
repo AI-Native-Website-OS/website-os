@@ -45,6 +45,28 @@ class ReferenceTest(TestCase):
     def answer(self, question="一般问题", **kwargs):
         return public_answer(question, self.client, "规则", "zh", self.detector, **kwargs)
 
+    def test_removed_libraries_are_not_returned_or_saved_again(self):
+        import api
+        engine = SimpleNamespace(ke=Mock(), rag_enabled=True, rag_kb_ids=[3, 99, 3, 2],
+                                 rag_top_k=6, rag_threshold=0.5, rag_max_threshold=0.7,
+                                 rag_reranker_enabled=False, rag_reranker_model="")
+        engine.ke.list_kbs.return_value = [{"id": 2}, {"id": 3}]
+        with patch.object(api, "get_engine", return_value=engine), patch.object(api, "save_rag_config_to_db") as save:
+            self.assertEqual(api.get_rag_config().kb_ids, [3, 2])
+            save.assert_not_called()
+            with self.assertRaises(api.HTTPException):
+                api.update_rag_config(api._RagConfigUpdateRequest(kb_ids=[99]))
+            api.update_rag_config(api._RagConfigUpdateRequest(kb_ids=[2, 2]))
+            save.assert_called_once_with({"RAG_KB_IDS": [2]})
+
+    @patch("advisor._references", return_value=("R04", [], []))
+    def test_public_model_respects_thinking_control_and_private_prompt(self, refs):
+        self.client.config.llm_enable_thinking = False
+        reply = self.answer()
+        self.assertIn("规则", self.client.chat.call_args.args[0])
+        self.assertEqual(self.client.chat.call_args.kwargs["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertNotIn("reasoning", reply)
+
     @patch("advisor._references", return_value=("R04", [], []))
     def test_generation_with_no_match(self, refs):
         for question in ("如何让招标采购更合规、高效、智能、可信", "价格如何比较", "内部流程设计", "问" * 501):
